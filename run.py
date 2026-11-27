@@ -11,7 +11,7 @@ app = create_app()
 
 if __name__ == "__main__":
     # use_reloader=False: nodemon handles restarts. Flask's reloader would import the
-    # app twice, and both processes would fight over the camera and GPIO pin.
+    # app twice, and both processes would fight over the camera.
     socketio.run(
         app,
         host=config.HOST,

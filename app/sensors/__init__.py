@@ -13,12 +13,8 @@ def get(sensor_id: str) -> Sensor | None:
 
 
 def init_sensors() -> None:
-    """Create hardware sensors. Called from create_app so importing the
-    package doesn't claim GPIO pins or start the camera."""
-    from .motion import MotionSensor
-
-    if "motion" not in _registry:
-        register("motion", MotionSensor())
+    """Create hardware sensors and register() them here. Called from create_app
+    so importing the package never touches hardware. No sensors are in use yet."""
 
 
 def get_all_readings() -> dict[str, Any]:

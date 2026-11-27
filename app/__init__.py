@@ -52,13 +52,8 @@ def create_app():
     app.register_blueprint(sensors.bp)
     app.register_blueprint(stream.bp)
 
-    from .sensors import get, init_sensors
+    from .sensors import init_sensors
     init_sensors()
-
-    # MotionSensor saves the snapshot itself and includes its path in `data`.
-    motion = get("motion")
-    if motion:
-        motion.on_trigger(lambda data: socketio.emit("motion", data))
 
     threading.Thread(target=_timelapse_loop, daemon=True, name="timelapse").start()
 

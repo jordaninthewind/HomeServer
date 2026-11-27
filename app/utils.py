@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
+# motion_ is kept so snapshots from the old motion sensor still age out.
 _SNAPSHOT_PREFIXES = ("motion_", "timelapse_")
 
 
-def save_snapshot(frame: bytes, directory: str, prefix: str = "motion") -> str:
+def save_snapshot(frame: bytes, directory: str, prefix: str) -> str:
     os.makedirs(directory, exist_ok=True)
     now = datetime.now(timezone.utc)
     # Millisecond precision so two snapshots in the same second don't overwrite each other.
