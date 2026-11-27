@@ -1,0 +1,83 @@
+import Fastify from "fastify";
+import fastifyStatic from "@fastify/static";
+import { existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { config } from "./config.js";
+import { Camera } from "./camera.js";
+import { apiRoutes } from "./routes/api.js";
+import { streamRoutes } from "./routes/stream.js";
+import { closeSensors, initSensors } from "./sensors/index.js";
+import { startTimelapse } from "./timelapse.js";
+
+const app = Fastify({
+  logger: config.production
+    ? { level: config.logLevel }
+    : { level: config.logLevel, transport: { target: "pino-pretty", options: { ignore: "pid,hostname" } } },
+  // Live streams never go idle; without this, shutdown would wait on them forever.
+  forceCloseConnections: true,
+  // The UI polls /api/health every few seconds; logging each request would flood the log.
+  disableRequestLogging: config.production,
+});
+
+const camera = new Camera({ ...config.camera, log: app.log });
+camera.start();
+initSensors();
+const stopTimelapse = startTimelapse({
+  camera,
+  dir: config.snapshotDir,
+  intervalSeconds: config.timelapseIntervalSeconds,
+  retentionDays: config.snapshotRetentionDays,
+  log: app.log,
+});
+
+await app.register(apiRoutes, { prefix: "/api", camera, snapshotDir: config.snapshotDir });
+await app.register(streamRoutes, { prefix: "/stream", camera });
+
+// Saved snapshots, at /snapshots/<name>.jpg
+mkdirSync(config.snapshotDir, { recursive: true });
+await app.register(fastifyStatic, {
+  root: config.snapshotDir,
+  prefix: "/snapshots/",
+  decorateReply: false,
+  index: false,
+  maxAge: "1d", // filenames are unique, so content never changes
+});
+
+// The built web UI, with index.html as the fallback for client-side routes.
+const webIndex = path.join(config.webDist, "index.html");
+if (existsSync(webIndex)) {
+  await app.register(fastifyStatic, {
+    root: config.webDist,
+    wildcard: false,
+    setHeaders(res, file) {
+      // Vite fingerprints everything under assets/, so it can be cached for good.
+      const immutable = file.includes(`${path.sep}assets${path.sep}`);
+      res.header("Cache-Control", immutable ? "public, max-age=31536000, immutable" : "no-cache");
+    },
+  });
+  app.setNotFoundHandler((req, reply) => {
+    const isApi = req.url.startsWith("/api/") || req.url.startsWith("/stream/") || req.url.startsWith("/snapshots/");
+    if (req.method === "GET" && !isApi) return reply.sendFile("index.html");
+    return reply.code(404).send({ error: "not found" });
+  });
+} else {
+  app.log.warn(
+    `web UI not found at ${config.webDist}. Run "pnpm build" to serve it here, or use "pnpm dev" for the Vite dev server.`,
+  );
+}
+
+let shuttingDown = false;
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info(`${signal} received, shutting down`);
+  stopTimelapse();
+  camera.stop();
+  await closeSensors();
+  await app.close();
+  process.exit(0);
+}
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+
+await app.listen({ host: config.host, port: config.port });
