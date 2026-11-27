@@ -1,21 +1,71 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { ApiError, HealthResponse, SnapshotList, SensorReadings } from "@homeserver/shared";
+import type {
+  ApiError,
+  DeleteSnapshotsRequest,
+  DeleteSnapshotsResponse,
+  HealthResponse,
+  SensorReadings,
+  Settings,
+  SettingsResponse,
+  SnapshotList,
+} from "@homeserver/shared";
 import type { Camera } from "../camera.js";
 import { getSensor, readAll, readSensor } from "../sensors/index.js";
-import { listSnapshots, saveSnapshot } from "../snapshots.js";
+import { INTERVAL_LIMITS, validateInterval, type SettingsStore } from "../settings.js";
+import { deleteSnapshot, isSnapshotName, listSnapshots, saveSnapshot } from "../snapshots.js";
+import type { Timelapse } from "../timelapse.js";
 
 export interface ApiOptions {
   camera: Camera;
+  timelapse: Timelapse;
+  settings: SettingsStore;
   snapshotDir: string;
 }
 
-export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, snapshotDir }) => {
+const MAX_BULK_DELETE = 500;
+
+export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, snapshotDir }) => {
   app.get("/health", async (): Promise<HealthResponse> => ({
     status: "ok",
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.round(process.uptime()),
     camera: camera.status(),
   }));
+
+  // --- Settings ---
+
+  const settingsResponse = (): SettingsResponse => ({
+    settings: settings.get(),
+    timelapse: timelapse.status(),
+    limits: INTERVAL_LIMITS,
+  });
+
+  app.get("/settings", async () => settingsResponse());
+
+  app.patch<{ Body: Partial<Settings> }>(
+    "/settings",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          properties: { timelapseIntervalSeconds: { type: "integer" } },
+        },
+      },
+    },
+    async (req, reply) => {
+      const { timelapseIntervalSeconds } = req.body;
+      if (timelapseIntervalSeconds !== undefined) {
+        const error = validateInterval(timelapseIntervalSeconds);
+        if (error) return reply.code(400).send({ error } satisfies ApiError);
+      }
+      await settings.update(req.body);
+      return settingsResponse();
+    },
+  );
+
+  // --- Sensors ---
 
   app.get("/sensors", async (): Promise<SensorReadings> => readAll());
 
@@ -26,6 +76,8 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, s
     }
     return { [id]: await readSensor(id) };
   });
+
+  // --- Snapshots ---
 
   app.get<{ Querystring: { limit?: string; before?: string } }>(
     "/snapshots",
@@ -43,4 +95,44 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, s
     }
     return reply.code(201).send(await saveSnapshot(frame, snapshotDir, "manual"));
   });
+
+  app.delete<{ Params: { name: string } }>("/snapshots/:name", async (req, reply) => {
+    const { name } = req.params;
+    if (!isSnapshotName(name)) return reply.code(400).send({ error: "invalid snapshot name" } satisfies ApiError);
+    if (!(await deleteSnapshot(snapshotDir, name))) {
+      return reply.code(404).send({ error: `snapshot '${name}' not found` } satisfies ApiError);
+    }
+    req.log.info(`snapshots: deleted ${name}`);
+    return reply.code(204).send();
+  });
+
+  /** Delete several snapshots at once. */
+  app.post<{ Body: DeleteSnapshotsRequest }>(
+    "/snapshots/delete",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["names"],
+          properties: {
+            names: { type: "array", minItems: 1, maxItems: MAX_BULK_DELETE, items: { type: "string" } },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      const names = [...new Set(req.body.names)];
+      const invalid = names.filter((n) => !isSnapshotName(n));
+      if (invalid.length) {
+        return reply.code(400).send({ error: `invalid snapshot names: ${invalid.join(", ")}` } satisfies ApiError);
+      }
+      const result: DeleteSnapshotsResponse = { deleted: [], missing: [] };
+      for (const name of names) {
+        (await deleteSnapshot(snapshotDir, name) ? result.deleted : result.missing).push(name);
+      }
+      req.log.info(`snapshots: deleted ${result.deleted.length} (${result.missing.length} already gone)`);
+      return result;
+    },
+  );
 };

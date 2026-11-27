@@ -29,3 +29,22 @@ export function formatUptime(seconds: number): string {
   if (h) return `${h}h ${m}m`;
   return `${m}m`;
 }
+
+/** "30 seconds", "1 minute", "2 hours", "1 hour 30 minutes". */
+export function formatInterval(seconds: number): string {
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  const h = Math.floor(seconds / 3_600);
+  const m = Math.floor((seconds % 3_600) / 60);
+  const s = seconds % 60;
+  const parts = [h && plural(h, "hour"), m && plural(m, "minute"), s && plural(s, "second")].filter(Boolean);
+  return parts.join(" ") || "0 seconds";
+}
+
+/** Countdown like "0:42" or "1:05:00". */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3_600);
+  const m = Math.floor((total % 3_600) / 60);
+  const s = String(total % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}

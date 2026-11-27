@@ -76,3 +76,23 @@ export async function pruneSnapshots(dir: string, maxAgeDays: number): Promise<n
   }
   return deleted;
 }
+
+/** True for names this app creates. Rejects anything with a path in it. */
+export function isSnapshotName(name: string): boolean {
+  return NAME_RE.test(name);
+}
+
+/**
+ * Delete one snapshot by name. Returns false if it doesn't exist.
+ * Throws on names that aren't snapshot filenames, so a request can't reach other files.
+ */
+export async function deleteSnapshot(dir: string, name: string): Promise<boolean> {
+  if (!isSnapshotName(name)) throw new Error(`not a snapshot name: ${name}`);
+  try {
+    await unlink(path.join(dir, name));
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+}

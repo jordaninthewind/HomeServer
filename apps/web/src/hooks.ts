@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { HealthResponse } from "@homeserver/shared";
+import { useCallback, useEffect, useState } from "react";
+import type { HealthResponse, Settings, SettingsResponse } from "@homeserver/shared";
 import { api } from "./api";
 
 /** True while the tab is visible. Used to stop streaming and polling in background tabs. */
@@ -43,6 +43,42 @@ export function useHealth(intervalMs = 5_000): ServerState {
   }, [visible, intervalMs]);
 
   return state;
+}
+
+export interface SettingsState {
+  data: SettingsResponse | null;
+  error: string | null;
+  update: (patch: Partial<Settings>) => Promise<void>;
+}
+
+/** Server settings and timelapse status, refreshed while the page is visible. */
+export function useSettings(intervalMs = 30_000): SettingsState {
+  const visible = usePageVisible();
+  const [data, setData] = useState<SettingsResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.settings());
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    void load();
+    const timer = setInterval(load, intervalMs);
+    return () => clearInterval(timer);
+  }, [visible, intervalMs, load]);
+
+  // Throws on failure so the caller can show the error next to the control.
+  const update = useCallback(async (patch: Partial<Settings>) => {
+    setData(await api.updateSettings(patch));
+  }, []);
+
+  return { data, error, update };
 }
 
 /** Re-render every `intervalMs` (for clocks and relative times). */

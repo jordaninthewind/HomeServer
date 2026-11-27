@@ -7,7 +7,8 @@ import { Camera } from "./camera.js";
 import { apiRoutes } from "./routes/api.js";
 import { streamRoutes } from "./routes/stream.js";
 import { closeSensors, initSensors } from "./sensors/index.js";
-import { startTimelapse } from "./timelapse.js";
+import { SettingsStore } from "./settings.js";
+import { Timelapse } from "./timelapse.js";
 
 const app = Fastify({
   logger: config.production
@@ -22,15 +23,24 @@ const app = Fastify({
 const camera = new Camera({ ...config.camera, log: app.log });
 camera.start();
 initSensors();
-const stopTimelapse = startTimelapse({
+
+// .env provides the defaults; anything changed from the UI is saved and wins.
+const settings = new SettingsStore(
+  config.settingsFile,
+  { timelapseIntervalSeconds: config.timelapseIntervalSeconds },
+  app.log,
+);
+const timelapse = new Timelapse({
   camera,
   dir: config.snapshotDir,
-  intervalSeconds: config.timelapseIntervalSeconds,
+  intervalSeconds: settings.get().timelapseIntervalSeconds,
   retentionDays: config.snapshotRetentionDays,
   log: app.log,
 });
+timelapse.start();
+settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
 
-await app.register(apiRoutes, { prefix: "/api", camera, snapshotDir: config.snapshotDir });
+await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, snapshotDir: config.snapshotDir });
 await app.register(streamRoutes, { prefix: "/stream", camera });
 
 // Saved snapshots, at /snapshots/<name>.jpg
@@ -71,7 +81,7 @@ async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   app.log.info(`${signal} received, shutting down`);
-  stopTimelapse();
+  timelapse.stop();
   camera.stop();
   await closeSensors();
   await app.close();

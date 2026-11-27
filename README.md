@@ -41,8 +41,18 @@ On macOS, port 5000 is taken by AirPlay Receiver, so also set `PORT` to somethin
 | `GET /api/health`          | Server and camera status                     |
 | `GET /api/snapshots`       | Recent snapshots (`?limit=`, `?before=`)     |
 | `POST /api/snapshots`      | Save the current frame                       |
+| `DELETE /api/snapshots/<name>` | Delete one snapshot                      |
+| `POST /api/snapshots/delete`   | Delete several: `{"names": [...]}`       |
+| `GET /api/settings`        | Settings and timelapse status                |
+| `PATCH /api/settings`      | Change settings, e.g. `{"timelapseIntervalSeconds": 300}` (0 pauses) |
 | `GET /snapshots/<name>`    | A saved snapshot                             |
 | `GET /api/sensors[/<id>]`  | Sensor readings (none registered yet)        |
+
+## Settings
+
+The timelapse interval can be changed from the UI. The value is saved to
+`data/settings.json` (see `DATA_DIR`) and survives restarts; `TIMELAPSE_INTERVAL` in
+`.env` is only the default used until it's changed there.
 
 ## Adding a sensor
 

@@ -32,6 +32,37 @@ export interface SnapshotList {
   snapshots: Snapshot[];
 }
 
+export interface DeleteSnapshotsRequest {
+  names: string[];
+}
+
+export interface DeleteSnapshotsResponse {
+  deleted: string[];
+  /** Names that were already gone. */
+  missing: string[];
+}
+
+/** Settings changeable from the UI. Saved on the server and kept across restarts. */
+export interface Settings {
+  /** Seconds between timelapse captures; 0 pauses the timelapse. */
+  timelapseIntervalSeconds: number;
+}
+
+export interface TimelapseStatus {
+  intervalSeconds: number;
+  nextCaptureAt: string | null;
+  lastCaptureAt: string | null;
+}
+
+export interface SettingsResponse {
+  settings: Settings;
+  timelapse: TimelapseStatus;
+  limits: {
+    minIntervalSeconds: number;
+    maxIntervalSeconds: number;
+  };
+}
+
 export type SensorReadings = Record<string, unknown>;
 
 export interface ApiError {

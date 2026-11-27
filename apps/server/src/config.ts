@@ -46,10 +46,13 @@ export const config = {
   },
 
   snapshotDir: dir("SNAPSHOT_DIR", "snapshots"),
-  /** Seconds between timelapse frames; 0 disables the timelapse. */
+  /** Default seconds between timelapse frames (0 = paused). Changing it in the UI overrides this. */
   timelapseIntervalSeconds: int("TIMELAPSE_INTERVAL", 60),
   /** Snapshots older than this are deleted; 0 keeps them forever. */
   snapshotRetentionDays: int("SNAPSHOT_RETENTION_DAYS", 7),
+
+  /** Settings changed from the UI are saved here. */
+  settingsFile: path.join(dir("DATA_DIR", "data"), "settings.json"),
 
   /** Built web UI. Missing in development, where Vite serves the UI instead. */
   webDist: dir("WEB_DIST", "apps/web/dist"),
