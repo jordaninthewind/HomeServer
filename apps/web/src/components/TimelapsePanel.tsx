@@ -88,9 +88,9 @@ export function TimelapsePanel({ settings }: { settings: SettingsState }) {
   const selectValue = interval === undefined ? "" : custom ? "custom" : String(interval);
 
   return (
-    <section className="card panel">
+    <div className="panel">
       <div className="panel__text">
-        <h2>Timelapse</h2>
+        <h3>Timelapse</h3>
         <p className={`panel__status${interval === 0 ? " panel__status--paused" : ""}`} aria-live="polite">
           {status}
         </p>
@@ -154,6 +154,6 @@ export function TimelapsePanel({ settings }: { settings: SettingsState }) {
           {saving ? "Saving…" : error ? <span className="text-error">{error}</span> : saved ? "Saved" : null}
         </span>
       </div>
-    </section>
+    </div>
   );
 }

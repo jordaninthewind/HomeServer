@@ -4,12 +4,14 @@ import { useHealth, useSettings } from "./hooks";
 import { formatUptime } from "./format";
 import { StatusPill } from "./components/StatusPill";
 import { LiveView } from "./components/LiveView";
-import { TimelapsePanel } from "./components/TimelapsePanel";
+import { SettingsPanel } from "./components/SettingsPanel";
+import { useLocalStorage } from "./storage";
 import { Gallery } from "./components/Gallery";
 
 export function App() {
   const server = useHealth();
   const settings = useSettings();
+  const [autoStream, setAutoStream] = useLocalStorage("homeserver.autoStream", false);
   const [latestSnapshot, setLatestSnapshot] = useState<Snapshot | null>(null);
   const health = server.kind === "ok" ? server.health : undefined;
 
@@ -27,9 +29,9 @@ export function App() {
         </div>
       </header>
       <main>
-        <LiveView camera={health?.camera} onSnapshot={setLatestSnapshot} />
-        <TimelapsePanel settings={settings} />
+        <LiveView camera={health?.camera} autoStart={autoStream} onSnapshot={setLatestSnapshot} />
         <Gallery latest={latestSnapshot} refreshMs={galleryRefreshMs} />
+        <SettingsPanel settings={settings} autoStream={autoStream} onAutoStreamChange={setAutoStream} />
       </main>
     </div>
   );
