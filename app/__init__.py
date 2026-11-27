@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 from flask import Flask
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit
@@ -9,6 +10,37 @@ import config
 logger = logging.getLogger(__name__)
 
 socketio = SocketIO(async_mode="threading", cors_allowed_origins="*")
+
+_PRUNE_INTERVAL = 3600  # seconds between snapshot-retention sweeps
+
+
+def _timelapse_loop() -> None:
+    from .camera import Camera
+    from .utils import prune_snapshots, save_snapshot
+
+    # warm up the camera before entering the interval loop
+    Camera()
+    last_prune = 0.0
+    while True:
+        time.sleep(config.TIMELAPSE_INTERVAL)
+        try:
+            frame = Camera().snapshot(timeout=5.0)
+            if frame is None:
+                logger.warning("timelapse: snapshot returned no frame")
+            else:
+                path = save_snapshot(frame, config.SNAPSHOT_DIR, prefix="timelapse")
+                logger.info("timelapse: saved %s", path)
+        except Exception:
+            logger.exception("timelapse: error saving snapshot")
+
+        if time.monotonic() - last_prune >= _PRUNE_INTERVAL:
+            last_prune = time.monotonic()
+            try:
+                n = prune_snapshots(config.SNAPSHOT_DIR, config.SNAPSHOT_RETENTION_DAYS)
+                if n:
+                    logger.info("timelapse: pruned %d old snapshots", n)
+            except Exception:
+                logger.exception("timelapse: error pruning snapshots")
 
 
 def create_app():
@@ -20,40 +52,15 @@ def create_app():
     app.register_blueprint(sensors.bp)
     app.register_blueprint(stream.bp)
 
-    from .sensors import _registry
-    motion = _registry.get("motion")
+    from .sensors import get, init_sensors
+    init_sensors()
+
+    # MotionSensor saves the snapshot itself and includes its path in `data`.
+    motion = get("motion")
     if motion:
         motion.on_trigger(lambda data: socketio.emit("motion", data))
 
-        def _save_motion_snapshot(_data):
-            from .camera import Camera
-            from .utils import save_snapshot
-            frame = Camera().snapshot()
-            if frame:
-                save_snapshot(frame, config.SNAPSHOT_DIR)
-
-        motion.on_trigger(_save_motion_snapshot)
-
-    def _timelapse_loop():
-        import time
-        from .camera import Camera
-        from .utils import save_snapshot
-        # warm up the camera before entering the interval loop
-        Camera()
-        while True:
-            time.sleep(config.TIMELAPSE_INTERVAL)
-            try:
-                frame = Camera().snapshot(timeout=5.0)
-                if frame is None:
-                    logger.warning("timelapse: snapshot returned no frame")
-                    continue
-                path = save_snapshot(frame, config.SNAPSHOT_DIR, prefix="timelapse")
-                logger.info("timelapse: saved %s", path)
-            except Exception:
-                logger.exception("timelapse: error saving snapshot")
-
-    t = threading.Thread(target=_timelapse_loop, daemon=True)
-    t.start()
+    threading.Thread(target=_timelapse_loop, daemon=True, name="timelapse").start()
 
     @socketio.on("connect")
     def on_connect():

@@ -12,5 +12,6 @@ CAMERA_FPS = int(os.getenv("CAMERA_FPS", 30))
 
 MOTION_SENSOR_PIN = int(os.getenv("MOTION_SENSOR_PIN", 17))
 
-SNAPSHOT_DIR = os.getenv("SNAPSHOT_DIR", "snapshots")
+SNAPSHOT_DIR = os.path.expanduser(os.getenv("SNAPSHOT_DIR", "snapshots"))
 TIMELAPSE_INTERVAL = int(os.getenv("TIMELAPSE_INTERVAL", 60))
+SNAPSHOT_RETENTION_DAYS = float(os.getenv("SNAPSHOT_RETENTION_DAYS", 7))  # 0 keeps forever
