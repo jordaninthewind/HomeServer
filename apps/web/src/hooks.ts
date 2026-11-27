@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { HealthResponse, Settings, SettingsResponse } from "@homeserver/shared";
+import type { DetectorResponse, HealthResponse, Settings, SettingsResponse } from "@homeserver/shared";
 import { api } from "./api";
 
 /** True while the tab is visible. Used to stop streaming and polling in background tabs. */
@@ -79,6 +79,38 @@ export function useSettings(intervalMs = 30_000): SettingsState {
   }, []);
 
   return { data, error, update };
+}
+
+export interface DetectorState {
+  data: DetectorResponse | null;
+  error: string | null;
+  /** Fetch now, e.g. after a change. */
+  refresh: () => Promise<void>;
+}
+
+/** The parking-spot detector's state and setup, polled while the page is visible. */
+export function useDetector(intervalMs = 3_000): DetectorState {
+  const visible = usePageVisible();
+  const [data, setData] = useState<DetectorResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    try {
+      setData(await api.detector());
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    void refresh();
+    const timer = setInterval(refresh, intervalMs);
+    return () => clearInterval(timer);
+  }, [visible, intervalMs, refresh]);
+
+  return { data, error, refresh };
 }
 
 /** Re-render every `intervalMs` (for clocks and relative times). */

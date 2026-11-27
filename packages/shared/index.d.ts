@@ -63,6 +63,78 @@ export interface SettingsResponse {
   };
 }
 
+// --- Spot detector: classifies a fixed region of the frame against saved references ---
+
+/** A rectangle in normalized frame coordinates (0 to 1). */
+export interface Region {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DetectorReference {
+  id: string;
+  /** The state this reference stands for, e.g. "Our car". Several references may share a label. */
+  label: string;
+  createdAt: string;
+  /** The full frame the reference was taken from. */
+  imageUrl: string;
+  /** Average colour of the region in that frame, as #rrggbb. */
+  swatch: string;
+}
+
+export interface ReferenceScore {
+  id: string;
+  label: string;
+  /** Colour difference from the current view (CIE ΔE). Lower is closer; under ~10 is a near match. */
+  distance: number;
+}
+
+export interface DetectorStatus {
+  /**
+   * "unconfigured": no region or references yet. "unknown": nothing is within the threshold.
+   * "offline": no camera frame to look at.
+   */
+  kind: "match" | "unknown" | "unconfigured" | "offline";
+  /** The settled state's label when kind is "match". */
+  label: string | null;
+  /** When the settled state began. */
+  since: string | null;
+  checkedAt: string | null;
+  /** Average colour of the region right now, as #rrggbb. */
+  swatch: string | null;
+  /** Closest first. */
+  scores: ReferenceScore[];
+}
+
+export interface DetectorChange {
+  label: string | null;
+  kind: DetectorStatus["kind"];
+  at: string;
+}
+
+export interface DetectorResponse {
+  region: Region | null;
+  /** The largest distance that still counts as a match. */
+  threshold: number;
+  references: DetectorReference[];
+  status: DetectorStatus;
+  /** Recent state changes, newest first. Kept in memory only. */
+  history: DetectorChange[];
+}
+
+export interface AddReferenceRequest {
+  label: string;
+  /** Use a saved snapshot instead of the live frame. */
+  snapshot?: string;
+}
+
+export interface UpdateDetectorRequest {
+  region?: Region;
+  threshold?: number;
+}
+
 export type SensorReadings = Record<string, unknown>;
 
 export interface ApiError {

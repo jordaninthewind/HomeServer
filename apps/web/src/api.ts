@@ -1,5 +1,9 @@
 import type {
+  AddReferenceRequest,
   ApiError,
+  DetectorReference,
+  DetectorResponse,
+  UpdateDetectorRequest,
   DeleteSnapshotsRequest,
   DeleteSnapshotsResponse,
   HealthResponse,
@@ -39,6 +43,17 @@ export const api = {
   takeSnapshot: () => request<Snapshot>("/api/snapshots", { method: "POST" }),
   deleteSnapshots: (names: string[]) =>
     request<DeleteSnapshotsResponse>("/api/snapshots/delete", json("POST", { names } satisfies DeleteSnapshotsRequest)),
+
+  detector: () => request<DetectorResponse>("/api/detector"),
+  updateDetector: (patch: UpdateDetectorRequest) => request<DetectorResponse>("/api/detector", json("PATCH", patch)),
+  addReference: (body: AddReferenceRequest) =>
+    request<DetectorReference>("/api/detector/references", json("POST", body)),
+  renameReference: (id: string, label: string) =>
+    request<DetectorReference>(`/api/detector/references/${id}`, json("PATCH", { label })),
+  deleteReference: (id: string) => request<void>(`/api/detector/references/${id}`, { method: "DELETE" }),
 };
+
+/** The camera's current frame as a still image (add a cache-busting query). */
+export const DETECTOR_FRAME_URL = "/api/detector/frame.jpg";
 
 export const STREAM_URL = "/stream/video";

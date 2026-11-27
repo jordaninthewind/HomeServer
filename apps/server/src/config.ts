@@ -53,6 +53,8 @@ export const config = {
 
   /** Settings changed from the UI are saved here. */
   settingsFile: path.join(dir("DATA_DIR", "data"), "settings.json"),
+  /** Spot detector region, references and their frames. */
+  detectorDir: path.join(dir("DATA_DIR", "data"), "detector"),
 
   /** Built web UI. Missing in development, where Vite serves the UI instead. */
   webDist: dir("WEB_DIST", "apps/web/dist"),

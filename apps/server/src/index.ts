@@ -4,7 +4,9 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
 import { Camera } from "./camera.js";
+import { SpotDetector } from "./detector.js";
 import { apiRoutes } from "./routes/api.js";
+import { detectorRoutes } from "./routes/detector.js";
 import { streamRoutes } from "./routes/stream.js";
 import { closeSensors, initSensors } from "./sensors/index.js";
 import { SettingsStore } from "./settings.js";
@@ -40,7 +42,11 @@ const timelapse = new Timelapse({
 timelapse.start();
 settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
 
+const detector = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
+detector.start();
+
 await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, snapshotDir: config.snapshotDir });
+await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
 await app.register(streamRoutes, { prefix: "/stream", camera });
 
 // Saved snapshots, at /snapshots/<name>.jpg
@@ -66,8 +72,9 @@ if (existsSync(webIndex)) {
     },
   });
   app.setNotFoundHandler((req, reply) => {
-    const isApi = req.url.startsWith("/api/") || req.url.startsWith("/stream/") || req.url.startsWith("/snapshots/");
-    if (req.method === "GET" && !isApi) return reply.sendFile("index.html");
+    // A missing /assets/ file (e.g. after a rebuild without a restart) must 404, not get the page instead.
+    const noFallback = ["/api/", "/stream/", "/snapshots/", "/assets/"].some((p) => req.url.startsWith(p));
+    if (req.method === "GET" && !noFallback) return reply.sendFile("index.html");
     return reply.code(404).send({ error: "not found" });
   });
 } else {
@@ -82,6 +89,7 @@ async function shutdown(signal: string) {
   shuttingDown = true;
   app.log.info(`${signal} received, shutting down`);
   timelapse.stop();
+  detector.stop();
   camera.stop();
   await closeSensors();
   await app.close();
