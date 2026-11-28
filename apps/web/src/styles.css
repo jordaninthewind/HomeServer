@@ -556,6 +556,250 @@ main {
   }
 }
 
+/* Tabs: a row of summary cards on wide screens, a bottom navigation bar on phones. */
+
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 calc(-1 * clamp(12px, 3vw, 28px)) 18px;
+  padding: 8px clamp(12px, 3vw, 28px);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.tabs__list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab:hover {
+  background: var(--surface-2);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tab--active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.tab__icon {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  transition: background 0.15s, color 0.15s;
+}
+
+.tab--active .tab__icon {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.tab__swatch {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 5px;
+  border: 2px solid var(--surface);
+}
+
+.tab__swatch--empty {
+  background: repeating-linear-gradient(45deg, var(--surface-2) 0 3px, var(--border) 3px 6px);
+}
+
+.tab__text {
+  display: grid;
+  min-width: 0;
+}
+
+.tab__label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.tab__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab__detail {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.tab__value--muted {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.tab__value--live {
+  color: var(--live);
+}
+
+.tab__value--warn {
+  color: var(--warn);
+}
+
+.tabpanel[hidden] {
+  display: none;
+}
+
+.tabpanel {
+  display: grid;
+  gap: 20px;
+  animation: fade-in 0.18s ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Mid-width: icons get smaller so four cards still fit. */
+@media (max-width: 860px) {
+  .tab {
+    gap: 10px;
+    padding: 9px 11px;
+  }
+  .tab__icon {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+/* Phones: fixed bottom navigation, label over a one-line status. */
+@media (max-width: 640px) {
+  .app {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .tabs {
+    position: fixed;
+    inset: auto 0 0 0;
+    margin: 0;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border-top: 1px solid var(--border);
+  }
+
+  .tabs__list {
+    gap: 2px;
+  }
+
+  .tab {
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 2px 5px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    text-align: center;
+  }
+
+  .tab:hover {
+    background: none;
+  }
+
+  .tab--active {
+    background: none;
+    box-shadow: none;
+  }
+
+  .tab__icon {
+    width: 46px;
+    height: 28px;
+    border-radius: 999px;
+    background: none;
+  }
+
+  .tab--active .tab__icon {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--accent);
+  }
+
+  .tab__swatch {
+    right: 4px;
+    bottom: -1px;
+    width: 12px;
+    height: 12px;
+    border-radius: 4px;
+    border-color: var(--surface);
+  }
+
+  .tab__text {
+    justify-items: center;
+    width: 100%;
+    gap: 1px;
+  }
+
+  .tab__label {
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+  }
+
+  .tab--active .tab__label {
+    color: var(--accent);
+  }
+
+  .tab__value {
+    max-width: 100%;
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+
+  .tab__value--muted {
+    color: var(--muted);
+  }
+
+  .tab__detail {
+    display: none;
+  }
+
+  .topbar {
+    padding-bottom: 12px;
+  }
+}
+
 /* Live view */
 
 .live__frame {

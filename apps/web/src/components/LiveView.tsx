@@ -3,27 +3,34 @@ import type { CameraStatus, Snapshot } from "@homeserver/shared";
 import { api, STREAM_URL } from "../api";
 import { useNow, usePageVisible } from "../hooks";
 import { formatTime } from "../format";
+import { useTabActive } from "../tabs";
 
 const RETRY_MS = 3_000;
 
 interface Props {
   camera: CameraStatus | undefined;
-  /** Start the stream on page load instead of waiting for the user to press Start. */
-  autoStart: boolean;
+  /** Whether the user wants the stream on. It is still closed while the tab or page is hidden. */
+  streaming: boolean;
+  onStreamingChange: (streaming: boolean) => void;
   onSnapshot: (snapshot: Snapshot) => void;
 }
 
-export function LiveView({ camera, autoStart, onSnapshot }: Props) {
-  const visible = usePageVisible();
+export function LiveView({ camera, streaming, onStreamingChange, onSnapshot }: Props) {
+  const pageVisible = usePageVisible();
+  const tabActive = useTabActive();
+  const visible = pageVisible && tabActive;
   const now = useNow();
   const frameRef = useRef<HTMLDivElement>(null);
-  // Read once on mount: changing the setting affects the next page load, not the current view.
-  const [streaming, setStreaming] = useState(autoStart);
   // Bumped to force the <img> to open a fresh stream connection.
   const [attempt, setAttempt] = useState(0);
   const [streamState, setStreamState] = useState<"connecting" | "playing" | "error">("connecting");
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
+
+  // Show "Connecting…" again when the stream reopens after being hidden.
+  useEffect(() => {
+    if (visible) setStreamState("connecting");
+  }, [visible]);
 
   // Retry after a dropped connection.
   useEffect(() => {
@@ -65,11 +72,11 @@ export function LiveView({ camera, autoStart, onSnapshot }: Props) {
   const startStream = () => {
     setStreamState("connecting");
     setAttempt((n) => n + 1);
-    setStreaming(true);
+    onStreamingChange(true);
   };
 
   const stopStream = () => {
-    setStreaming(false);
+    onStreamingChange(false);
     if (document.fullscreenElement) void document.exitFullscreen();
   };
 
@@ -83,7 +90,7 @@ export function LiveView({ camera, autoStart, onSnapshot }: Props) {
   const src = streaming && visible ? `${STREAM_URL}?a=${attempt}` : undefined;
   const overlay =
     !streaming ? null
-    : !visible ? "Paused while this tab is in the background"
+    : !pageVisible ? "Paused while this tab is in the background"
     : camera && !camera.live ? "Camera offline. Waiting for it to come back…"
     : streamState === "error" ? "Connection lost. Reconnecting…"
     : streamState === "connecting" ? "Connecting…"
@@ -152,9 +159,9 @@ export function LiveView({ camera, autoStart, onSnapshot }: Props) {
   );
 }
 
-export function Icon({ path }: { path: string }) {
+export function Icon({ path, size = 16 }: { path: string; size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <path d={path} />
     </svg>

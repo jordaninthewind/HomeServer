@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Snapshot } from "@homeserver/shared";
 import { api } from "../api";
 import { usePageVisible } from "../hooks";
+import { useTabActive } from "../tabs";
 import { formatDateTime, formatDay } from "../format";
 import { ConfirmButton } from "./ConfirmButton";
 import { Icon } from "./LiveView";
@@ -29,7 +30,9 @@ interface Props {
 }
 
 export function Gallery({ latest, refreshMs }: Props) {
-  const visible = usePageVisible();
+  const pageVisible = usePageVisible();
+  const tabActive = useTabActive();
+  const visible = pageVisible && tabActive;
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);

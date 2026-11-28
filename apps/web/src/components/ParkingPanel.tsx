@@ -3,13 +3,14 @@ import type { DetectorReference, DetectorResponse, Region, Snapshot } from "@hom
 import { api, DETECTOR_FRAME_URL } from "../api";
 import type { DetectorState } from "../hooks";
 import { useNow } from "../hooks";
+import { useTabActive } from "../tabs";
 import { formatDateTime, formatDuration, formatTime } from "../format";
 import { ConfirmButton } from "./ConfirmButton";
 import { RegionCrop, RegionEditor } from "./RegionEditor";
 
 const SUGGESTED_LABELS = ["Our car", "Neighbor's car", "Empty"];
 
-function stateName(kind: DetectorResponse["status"]["kind"], label: string | null): string {
+export function stateName(kind: DetectorResponse["status"]["kind"], label: string | null): string {
   if (kind === "match") return label ?? "";
   if (kind === "unknown") return "Not recognized";
   if (kind === "offline") return "Camera offline";
@@ -131,6 +132,7 @@ function DetectorSetup({ data, aspect, refresh }: { data: DetectorResponse; aspe
 }
 
 function AddReference({ region, aspect, labels, refresh }: { region: Region; aspect: number; labels: string[]; refresh: () => Promise<void> }) {
+  const active = useTabActive();
   const [label, setLabel] = useState("");
   const [source, setSource] = useState("live");
   const [liveKey, setLiveKey] = useState(() => Date.now());
@@ -144,10 +146,10 @@ function AddReference({ region, aspect, labels, refresh }: { region: Region; asp
 
   // Refresh the live preview every few seconds, so it matches what will be saved.
   useEffect(() => {
-    if (source !== "live") return;
+    if (source !== "live" || !active) return;
     const timer = setInterval(() => setLiveKey(Date.now()), 3_000);
     return () => clearInterval(timer);
-  }, [source]);
+  }, [source, active]);
 
   const options = useMemo(() => [...new Set([...labels, ...SUGGESTED_LABELS])], [labels]);
   const snapshot = snapshots.find((s) => s.name === source);

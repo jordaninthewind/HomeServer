@@ -59,3 +59,23 @@ export function formatDuration(ms: number): string {
   const days = Math.floor(hours / 24);
   return `${days} day${days === 1 ? "" : "s"}`;
 }
+
+/** "Just now", "5 min ago", "3 h ago", "2 days ago". */
+export function formatAgo(thenMs: number, nowMs = Date.now()): string {
+  const minutes = Math.floor((nowMs - thenMs) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/** Compact interval: "30s", "5 min", "1 h 30 min". */
+export function formatIntervalShort(seconds: number): string {
+  const h = Math.floor(seconds / 3_600);
+  const m = Math.floor((seconds % 3_600) / 60);
+  const s = seconds % 60;
+  const parts = [h && `${h} h`, m && `${m} min`, s && `${s}s`].filter(Boolean);
+  return parts.join(" ") || "0s";
+}
