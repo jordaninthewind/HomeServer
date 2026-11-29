@@ -16,12 +16,6 @@ function int(name: string, fallback: number): number {
   return value;
 }
 
-function bool(name: string, fallback: boolean): boolean {
-  const raw = process.env[name]?.toLowerCase();
-  if (raw === undefined || raw === "") return fallback;
-  return raw === "1" || raw === "true" || raw === "yes";
-}
-
 /** Expand a leading ~ and resolve relative paths against the repo root (not the cwd). */
 function dir(name: string, fallback: string): string {
   let value = process.env[name] || fallback;
@@ -37,13 +31,11 @@ export const config = {
   port: int("PORT", 5000),
   logLevel: process.env.LOG_LEVEL || (production ? "info" : "debug"),
 
-  camera: {
-    width: int("CAMERA_WIDTH", 1280),
-    height: int("CAMERA_HEIGHT", 720),
-    fps: int("CAMERA_FPS", 30),
-    /** Serve a test image instead of running rpicam-vid (for development off the Pi). */
-    mock: bool("CAMERA_MOCK", false),
-  },
+  /**
+   * The Pi capture service (apps/infra), reached over Tailscale: its MagicDNS name or Tailscale IP,
+   * e.g. http://homepi:5100. Use http://127.0.0.1:5100 when running both on one machine.
+   */
+  cameraUrl: (process.env.CAMERA_URL || "http://127.0.0.1:5100").replace(/\/+$/, ""),
 
   snapshotDir: dir("SNAPSHOT_DIR", "snapshots"),
   /** Default seconds between timelapse frames (0 = paused). Changing it in the UI overrides this. */

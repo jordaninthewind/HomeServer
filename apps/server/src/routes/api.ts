@@ -9,22 +9,23 @@ import type {
   SettingsResponse,
   SnapshotList,
 } from "@homeserver/shared";
-import type { Camera } from "../camera.js";
-import { getSensor, readAll, readSensor } from "../sensors/index.js";
+import type { RemoteCamera } from "../camera.js";
 import { INTERVAL_LIMITS, validateInterval, type SettingsStore } from "../settings.js";
 import { deleteSnapshot, isSnapshotName, listSnapshots, saveSnapshot } from "../snapshots.js";
 import type { Timelapse } from "../timelapse.js";
 
 export interface ApiOptions {
-  camera: Camera;
+  camera: RemoteCamera;
   timelapse: Timelapse;
   settings: SettingsStore;
   snapshotDir: string;
+  /** The Pi capture service, which owns the sensors. */
+  infraUrl: string;
 }
 
 const MAX_BULK_DELETE = 500;
 
-export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, snapshotDir }) => {
+export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, snapshotDir, infraUrl }) => {
   app.get("/health", async (): Promise<HealthResponse> => ({
     status: "ok",
     timestamp: new Date().toISOString(),
@@ -65,16 +66,16 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
     },
   );
 
-  // --- Sensors ---
+  // --- Sensors: read on the Pi, passed through as-is ---
 
-  app.get("/sensors", async (): Promise<SensorReadings> => readAll());
-
-  app.get<{ Params: { id: string } }>("/sensors/:id", async (req, reply) => {
-    const { id } = req.params;
-    if (!getSensor(id)) {
-      return reply.code(404).send({ error: `sensor '${id}' not found` } satisfies ApiError);
+  app.get<{ Params: { id?: string } }>("/sensors/:id?", async (req, reply) => {
+    const path = req.params.id ? `/sensors/${encodeURIComponent(req.params.id)}` : "/sensors";
+    try {
+      const res = await fetch(`${infraUrl}${path}`, { signal: AbortSignal.timeout(5_000) });
+      return reply.code(res.status).send((await res.json()) as SensorReadings | ApiError);
+    } catch (err) {
+      return reply.code(502).send({ error: `can't reach the Pi: ${(err as Error).message}` } satisfies ApiError);
     }
-    return { [id]: await readSensor(id) };
   });
 
   // --- Snapshots ---

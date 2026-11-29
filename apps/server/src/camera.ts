@@ -1,93 +1,62 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
 import type { FastifyBaseLogger } from "fastify";
+import { createMjpegParser, MAX_FRAME_BYTES } from "@homeserver/mjpeg";
 import type { CameraStatus } from "@homeserver/shared";
 
-const JPEG_SOI = Buffer.from([0xff, 0xd8]);
-const JPEG_EOI = Buffer.from([0xff, 0xd9]);
-/** If this much data arrives without a complete frame, the stream is corrupt: drop it. */
-const MAX_BUFFER = 8 * 1024 * 1024;
-const RESTART_DELAY_MAX_MS = 30_000;
-/** A run longer than this counts as healthy and resets the restart backoff. */
-const HEALTHY_RUN_MS = 60_000;
 /** The camera counts as live if a frame arrived this recently. */
 const LIVE_WINDOW_MS = 3_000;
-const MOCK_IMAGE = new URL("../assets/test-pattern.jpg", import.meta.url);
+/** How often to fetch a single frame while nobody is watching the live stream. */
+const POLL_MS = 1_000;
+/** How often to refresh the Pi's camera status (resolution, restarts, errors). */
+const STATUS_MS = 5_000;
+const STREAM_RETRY_MS = 2_000;
+const REQUEST_TIMEOUT_MS = 4_000;
 
-export interface CameraOptions {
-  width: number;
-  height: number;
-  fps: number;
-  mock: boolean;
+export interface RemoteCameraOptions {
+  /** Base URL of the Pi capture service (apps/infra), e.g. http://homepi:5100. */
+  url: string;
   log: FastifyBaseLogger;
 }
 
 /**
- * Splits a byte stream into JPEG frames. The returned function takes chunks as they
- * arrive and calls `onFrame` with each complete frame.
+ * The Pi's camera, reached over Tailscale through the capture service in apps/infra.
+ *
+ * To keep traffic from the Pi low, the full-rate MJPEG stream is only held open while at least
+ * one viewer is `watch()`ing. The rest of the time a single frame is fetched every second, which
+ * is all the detector, timelapse and snapshots need. Emits "frame" with each JPEG either way.
  */
-export function createMjpegParser(
-  onFrame: (frame: Buffer) => void,
-  onOverflow: () => void = () => {},
-): (chunk: Buffer) => void {
-  let buf: Buffer = Buffer.alloc(0);
-  return (chunk) => {
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-    for (;;) {
-      const start = buf.indexOf(JPEG_SOI);
-      if (start === -1) {
-        // Keep the last byte: it may be the first half of a marker.
-        buf = buf.subarray(Math.max(0, buf.length - 1));
-        return;
-      }
-      const end = buf.indexOf(JPEG_EOI, start + 2);
-      if (end === -1) {
-        if (start > 0) buf = buf.subarray(start);
-        if (buf.length > MAX_BUFFER) {
-          onOverflow();
-          buf = Buffer.alloc(0);
-        }
-        return;
-      }
-      // Copy so the frame doesn't pin the (larger) chunk it was sliced from.
-      onFrame(Buffer.from(buf.subarray(start, end + 2)));
-      buf = buf.subarray(end + 2);
-    }
-  };
-}
-
-/**
- * Runs rpicam-vid, parses MJPEG frames from its stdout, and restarts it with
- * backoff whenever it exits. Emits "frame" with each JPEG.
- */
-export class Camera extends EventEmitter<{ frame: [Buffer] }> {
-  private proc: ChildProcess | undefined;
-  private restartTimer: NodeJS.Timeout | undefined;
-  private mockTimer: NodeJS.Timeout | undefined;
-  private stopping = false;
-  private restartDelayMs = 1_000;
+export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
+  private readonly url: string;
+  private readonly log: FastifyBaseLogger;
   private latest: Buffer | undefined;
   private latestAt = 0;
-  private restarts = 0;
-  private lastError: string | null = null;
+  private remote: CameraStatus | null = null;
+  private reachError: string | null = null;
+  private viewers = 0;
+  private stream: AbortController | null = null;
+  private pollTimer: NodeJS.Timeout | undefined;
+  private statusTimer: NodeJS.Timeout | undefined;
+  private stopped = false;
 
-  constructor(private readonly opts: CameraOptions) {
+  constructor(opts: RemoteCameraOptions) {
     super();
+    this.url = opts.url.replace(/\/+$/, "");
+    this.log = opts.log;
     // One listener per stream viewer plus internal waiters; don't warn at 10.
     this.setMaxListeners(0);
   }
 
   start(): void {
-    if (this.opts.mock) this.startMock();
-    else this.spawnProcess();
+    this.log.info(`camera: using the Pi capture service at ${this.url}`);
+    void this.pollStatus();
+    void this.pollFrame();
   }
 
   stop(): void {
-    this.stopping = true;
-    clearTimeout(this.restartTimer);
-    clearInterval(this.mockTimer);
-    if (this.proc && this.proc.exitCode === null) this.proc.kill("SIGTERM");
+    this.stopped = true;
+    clearTimeout(this.pollTimer);
+    clearTimeout(this.statusTimer);
+    this.stream?.abort();
   }
 
   /** The most recent frame, if any (may be stale). */
@@ -96,15 +65,38 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   }
 
   status(): CameraStatus {
+    const base: CameraStatus = this.remote ?? {
+      live: false,
+      mock: false,
+      width: 1280,
+      height: 720,
+      fps: 30,
+      lastFrameAt: null,
+      restarts: 0,
+      lastError: null,
+    };
     return {
+      ...base,
+      // Live means frames are reaching *this* server, not just that the Pi has them.
       live: this.latestAt > 0 && Date.now() - this.latestAt < LIVE_WINDOW_MS,
-      mock: this.opts.mock,
-      width: this.opts.width,
-      height: this.opts.height,
-      fps: this.opts.fps,
-      lastFrameAt: this.latestAt ? new Date(this.latestAt).toISOString() : null,
-      restarts: this.restarts,
-      lastError: this.lastError,
+      lastFrameAt: this.latestAt ? new Date(this.latestAt).toISOString() : base.lastFrameAt,
+      lastError: this.reachError ?? base.lastError,
+    };
+  }
+
+  /** Subscribe to every frame at full rate (opens the live stream from the Pi). Returns an unsubscribe function. */
+  watch(onFrame: (frame: Buffer) => void): () => void {
+    this.on("frame", onFrame);
+    if (++this.viewers === 1) this.openStream();
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.off("frame", onFrame);
+      if (--this.viewers === 0) {
+        this.stream?.abort();
+        this.stream = null;
+      }
     };
   }
 
@@ -138,70 +130,71 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
     this.emit("frame", frame);
   }
 
-  private spawnProcess(): void {
-    const { width, height, fps, log } = this.opts;
-    const startedAt = Date.now();
-    const stderrTail: string[] = [];
-    let finished = false;
+  private unreachable(err: unknown): void {
+    const message = `Can't reach the Pi at ${this.url}: ${(err as Error).message}`;
+    if (this.reachError !== message) this.log.warn(`camera: ${message}`);
+    this.reachError = message;
+  }
 
-    const proc = spawn(
-      "rpicam-vid",
-      [
-        "--nopreview",
-        "--timeout", "0",
-        "--codec", "mjpeg",
-        "--width", String(width),
-        "--height", String(height),
-        "--framerate", String(fps),
-        "--output", "-",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    this.proc = proc;
+  private reachable(): void {
+    if (this.reachError) this.log.info("camera: Pi capture service is reachable again");
+    this.reachError = null;
+  }
+
+  private async pollStatus(): Promise<void> {
+    try {
+      const res = await fetch(`${this.url}/status`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+      this.remote = ((await res.json()) as { camera: CameraStatus }).camera;
+      this.reachable();
+    } catch (err) {
+      this.unreachable(err);
+    }
+    if (!this.stopped) this.statusTimer = setTimeout(() => void this.pollStatus(), STATUS_MS);
+  }
+
+  private async pollFrame(): Promise<void> {
+    // While the live stream is open it already delivers every frame.
+    if (!this.stream) {
+      try {
+        const res = await fetch(`${this.url}/frame.jpg`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        // 503 means the Pi is up but its camera has no frame; /status explains why.
+        if (res.ok) this.onFrame(Buffer.from(await res.arrayBuffer()));
+        else await res.body?.cancel();
+      } catch (err) {
+        this.unreachable(err);
+      }
+    }
+    if (!this.stopped) this.pollTimer = setTimeout(() => void this.pollFrame(), POLL_MS);
+  }
+
+  private openStream(): void {
+    const controller = new AbortController();
+    this.stream = controller;
+    this.log.debug("camera: opening the live stream from the Pi");
 
     const parse = createMjpegParser(
       (frame) => this.onFrame(frame),
-      () => log.warn(`camera: no frame end within ${MAX_BUFFER} bytes; discarding`),
+      () => this.log.warn(`camera: no frame end within ${MAX_FRAME_BYTES} bytes; discarding`),
     );
-    proc.stdout?.on("data", parse);
-    // Keep only the last few lines so a failure can be explained without log spam.
-    proc.stderr?.setEncoding("utf8").on("data", (text: string) => {
-      for (const line of text.split("\n")) {
-        if (!line.trim()) continue;
-        stderrTail.push(line.trimEnd());
-        if (stderrTail.length > 20) stderrTail.shift();
+
+    void (async () => {
+      try {
+        const res = await fetch(`${this.url}/stream`, { signal: controller.signal });
+        if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`);
+        for await (const chunk of res.body) parse(Buffer.from(chunk));
+        throw new Error("stream ended");
+      } catch (err) {
+        if (controller.signal.aborted) return; // closed because the last viewer left
+        this.unreachable(err);
       }
-    });
-
-    // A failed spawn (e.g. rpicam-vid not installed) emits "error" and may or may not
-    // also emit "close"; handle whichever comes first, once.
-    const finish = (reason: string) => {
-      if (finished) return;
-      finished = true;
-      if (this.stopping) return;
-      this.lastError = stderrTail.at(-1) ?? reason;
-      log.error(`camera: rpicam-vid ${reason}; last output:\n${stderrTail.join("\n") || "(none)"}`);
-      this.scheduleRestart(startedAt);
-    };
-    proc.on("error", (err) => finish(`failed: ${err.message}`));
-    proc.on("close", (code, signal) => finish(`exited (code ${code}, signal ${signal})`));
-  }
-
-  private scheduleRestart(startedAt: number): void {
-    if (Date.now() - startedAt > HEALTHY_RUN_MS) this.restartDelayMs = 1_000;
-    const delay = this.restartDelayMs;
-    this.opts.log.info(`camera: restarting rpicam-vid in ${delay / 1000}s`);
-    this.restartTimer = setTimeout(() => {
-      this.restarts++;
-      this.spawnProcess();
-    }, delay);
-    this.restartDelayMs = Math.min(delay * 2, RESTART_DELAY_MAX_MS);
-  }
-
-  private startMock(): void {
-    const image = readFileSync(MOCK_IMAGE);
-    const fps = Math.min(this.opts.fps, 10);
-    this.opts.log.warn("camera: CAMERA_MOCK is on; serving a test image instead of rpicam-vid");
-    this.mockTimer = setInterval(() => this.onFrame(image), 1000 / fps);
+      // Still wanted: reconnect after a pause (the 1 s frame poll covers the gap).
+      if (this.stream === controller && !this.stopped) {
+        this.stream = null;
+        setTimeout(() => {
+          if (this.viewers > 0 && !this.stream && !this.stopped) this.openStream();
+        }, STREAM_RETRY_MS);
+      }
+    })();
   }
 }

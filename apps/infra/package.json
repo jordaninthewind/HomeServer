@@ -1,0 +1,23 @@
+{
+  "name": "@homeserver/infra",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs on the Raspberry Pi: camera capture and hardware sensors, served over Tailscale.",
+  "scripts": {
+    "dev": "tsx watch --conditions=source src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "NODE_ENV=production node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@homeserver/mjpeg": "workspace:*",
+    "dotenv": "^18.0.10"
+  },
+  "devDependencies": {
+    "@homeserver/shared": "workspace:*",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

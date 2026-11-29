@@ -12,7 +12,7 @@ import type {
   Region,
   ReferenceScore,
 } from "@homeserver/shared";
-import type { Camera } from "./camera.js";
+import type { RemoteCamera } from "./camera.js";
 
 // Don't keep decoded frames around between checks; the Pi has better uses for the memory.
 sharp.cache(false);
@@ -143,7 +143,7 @@ const REF_ID_RE = /^[0-9a-f]{12}$/;
 export const isReferenceId = (id: string) => REF_ID_RE.test(id);
 
 export interface DetectorOptions {
-  camera: Camera;
+  camera: RemoteCamera;
   dir: string;
   log: FastifyBaseLogger;
   /** How often to look at the region. */
@@ -157,7 +157,7 @@ export interface DetectorOptions {
  * References are full frames saved under `dir`, so they can be re-measured when the region moves.
  */
 export class SpotDetector {
-  private readonly camera: Camera;
+  private readonly camera: RemoteCamera;
   private readonly dir: string;
   private readonly file: string;
   private readonly log: FastifyBaseLogger;

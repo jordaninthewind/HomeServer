@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --conditions=source src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "NODE_ENV=production node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
+    "@homeserver/mjpeg": "workspace:*",
     "dotenv": "^18.0.10",
     "fastify": "^5.12.8",
     "sharp": "^0.35.5"

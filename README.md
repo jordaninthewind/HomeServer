@@ -1,37 +1,79 @@
 # HomeServer
 
-Raspberry Pi camera server: a live MJPEG stream, a timelapse, and a web UI, all served from one port.
+A Raspberry Pi camera with a live MJPEG stream, a timelapse, a parking-spot detector and a web UI.
+
+The Pi only does capture. Everything else runs on a second machine that reaches the Pi over
+[Tailscale](https://tailscale.com):
 
 ```
-apps/server      Fastify + TypeScript: camera (rpicam-vid), stream, timelapse, API, serves the UI
-apps/web         Vite + React + TypeScript UI
-packages/shared  API types shared by both
+        Pi (apps/infra)                                   Server machine (apps/server + apps/web)
+ rpicam-vid → camera capture ──── Tailscale (tailnet only) ────→ detector, timelapse, photos, UI
+ sensors                          http://<pi>:5100               served on PORT (point ngrok here)
 ```
+
+```
+apps/infra       Runs on the Pi: rpicam-vid capture and sensors, served on the Tailscale address only
+apps/server      Fastify + TypeScript: reads the Pi's camera, detector, timelapse, API, serves the UI
+apps/web         Vite + React + TypeScript UI
+packages/mjpeg   MJPEG parsing and streaming, used by infra and server
+packages/shared  API types shared by all of the above
+```
+
+To keep traffic from the Pi low, the server holds the Pi's full-rate stream open only while someone is
+watching the live view. The rest of the time it fetches one frame a second, which is all the detector
+and timelapse need.
 
 ## Setup
 
-Requires Node 20.12+ and pnpm (`corepack enable` sets up the pinned pnpm version).
+Requires Node 20.12+ and pnpm (`corepack enable` sets up the pinned pnpm version). Each machine gets its
+own checkout and its own `.env`:
 
 ```sh
-pnpm install
-cp .env.example .env   # then adjust
+cp .env.example .env   # then adjust: the Pi reads the "Pi" section, the server the "Server" section
 ```
+
+### On the Pi
+
+1. Install Tailscale and log in: `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --ssh`
+   (`--ssh` lets you manage the Pi with `ssh pi@<pi-name>` from any tailnet device; it isn't needed for the stream).
+2. Install and build only the capture service. This skips the server's and UI's dependencies, such as `sharp` and Vite:
+   ```sh
+   pnpm install --filter @homeserver/infra...
+   pnpm build:infra
+   ```
+3. Run it as a service (edit `User`/`WorkingDirectory` in the unit first if needed):
+   ```sh
+   sudo cp apps/infra/deploy/homeserver-infra.service /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now homeserver-infra
+   journalctl -u homeserver-infra -f
+   ```
+
+The service listens only on the Pi's Tailscale address (`INFRA_HOST=tailscale`), so the camera can't be
+reached from the LAN or the internet, only from your tailnet. At boot it waits for Tailscale to connect.
+
+### On the server machine
+
+1. Install Tailscale and log in to the same tailnet. Check you can reach the Pi: `curl http://<pi-name>:5100/status`.
+2. Set `CAMERA_URL=http://<pi-name>:5100` in `.env` (the Pi's MagicDNS name, or its `tailscale ip -4`).
+3. `pnpm install && pnpm build && pnpm start`, then point ngrok at `PORT` (default 5000): `ngrok http 5000`.
 
 ## Commands
 
-| Command          | What it does                                                                 |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `pnpm dev`       | Server (restarts on change) + Vite dev server with hot reload on port 5173.  |
-| `pnpm build`     | Typechecks and builds the server and the UI.                                 |
-| `pnpm start`     | Runs the built server, which also serves the built UI, on `PORT`.            |
-| `pnpm typecheck` | Typechecks everything without building.                                      |
-
-In production, point ngrok at `PORT` (default 5000): `ngrok http 5000`.
+| Command            | What it does                                                                     |
+| ------------------ | -------------------------------------------------------------------------------- |
+| `pnpm dev`         | Capture service + server (restart on change) + Vite dev server on port 5173.     |
+| `pnpm build`       | Typechecks and builds everything.                                                |
+| `pnpm start`       | Runs the built server, which also serves the built UI, on `PORT`.                |
+| `pnpm build:infra` | Builds only the Pi capture service (and the packages it uses).                   |
+| `pnpm start:infra` | Runs the built Pi capture service (systemd does this on the Pi).                 |
+| `pnpm typecheck`   | Typechecks everything without building.                                          |
 
 ### Developing off the Pi
 
-Set `CAMERA_MOCK=true` to stream a test image instead of running `rpicam-vid`.
-On macOS, port 5000 is taken by AirPlay Receiver, so also set `PORT` to something else, e.g. `5050`.
+`pnpm dev` runs all three on one machine. In development the capture service listens on `127.0.0.1`
+and the server's `CAMERA_URL` defaults to `http://127.0.0.1:5100`. Set `CAMERA_MOCK=true` to stream a
+test image instead of running `rpicam-vid`. On macOS, port 5000 is taken by AirPlay Receiver, so also
+set `PORT` to something else, e.g. `5050`.
 
 ## Endpoints
 
@@ -50,7 +92,16 @@ On macOS, port 5000 is taken by AirPlay Receiver, so also set `PORT` to somethin
 | `POST /api/detector/references` | Save a reference: `{"label": "Our car"}`, or add `"snapshot": "<name>"` to use a saved photo |
 | `PATCH`/`DELETE /api/detector/references/<id>` | Rename (`{"label"}`) or delete a reference |
 | `GET /snapshots/<name>`    | A saved snapshot                             |
-| `GET /api/sensors[/<id>]`  | Sensor readings (none registered yet)        |
+| `GET /api/sensors[/<id>]`  | Sensor readings from the Pi (none registered yet) |
+
+### Pi capture service (apps/infra, tailnet only)
+
+| Route              | Description                                                   |
+| ------------------ | ------------------------------------------------------------- |
+| `GET /stream`      | Live MJPEG stream                                             |
+| `GET /frame.jpg`   | The newest frame (503 while the camera is down)               |
+| `GET /status`      | Camera status and uptime                                      |
+| `GET /sensors[/<id>]` | Sensor readings                                            |
 
 ## Settings
 
@@ -76,4 +127,4 @@ saved frame, so references don't need to be redone.
 ## Adding a sensor
 
 Implement the `Sensor` interface and `register()` it inside `initSensors()` in
-`apps/server/src/sensors/index.ts`. Don't touch hardware at import time.
+`apps/infra/src/sensors/index.ts`. Don't touch hardware at import time.

@@ -1,12 +1,12 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { TimelapseStatus } from "@homeserver/shared";
-import type { Camera } from "./camera.js";
+import type { RemoteCamera } from "./camera.js";
 import { pruneSnapshots, saveSnapshot } from "./snapshots.js";
 
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface TimelapseOptions {
-  camera: Camera;
+  camera: RemoteCamera;
   dir: string;
   intervalSeconds: number;
   retentionDays: number;

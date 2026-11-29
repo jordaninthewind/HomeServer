@@ -3,12 +3,11 @@ import fastifyStatic from "@fastify/static";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
-import { Camera } from "./camera.js";
+import { RemoteCamera } from "./camera.js";
 import { SpotDetector } from "./detector.js";
 import { apiRoutes } from "./routes/api.js";
 import { detectorRoutes } from "./routes/detector.js";
 import { streamRoutes } from "./routes/stream.js";
-import { closeSensors, initSensors } from "./sensors/index.js";
 import { SettingsStore } from "./settings.js";
 import { Timelapse } from "./timelapse.js";
 
@@ -22,9 +21,9 @@ const app = Fastify({
   disableRequestLogging: config.production,
 });
 
-const camera = new Camera({ ...config.camera, log: app.log });
+// The camera and sensors live on the Pi (apps/infra); this server reaches them over Tailscale.
+const camera = new RemoteCamera({ url: config.cameraUrl, log: app.log });
 camera.start();
-initSensors();
 
 // .env provides the defaults; anything changed from the UI is saved and wins.
 const settings = new SettingsStore(
@@ -45,7 +44,7 @@ settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
 const detector = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
 detector.start();
 
-await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, snapshotDir: config.snapshotDir });
+await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, snapshotDir: config.snapshotDir, infraUrl: config.cameraUrl });
 await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
 await app.register(streamRoutes, { prefix: "/stream", camera });
 
@@ -91,7 +90,6 @@ async function shutdown(signal: string) {
   timelapse.stop();
   detector.stop();
   camera.stop();
-  await closeSensors();
   await app.close();
   process.exit(0);
 }

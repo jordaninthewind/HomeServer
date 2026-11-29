@@ -8,11 +8,36 @@ importers:
 
   .: {}
 
+  apps/infra:
+    dependencies:
+      '@homeserver/mjpeg':
+        specifier: workspace:*
+        version: link:../../packages/mjpeg
+      dotenv:
+        specifier: ^18.0.10
+        version: 18.0.10
+    devDependencies:
+      '@homeserver/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
   apps/server:
     dependencies:
       '@fastify/static':
         specifier: ^11.0.0
         version: 11.0.0
+      '@homeserver/mjpeg':
+        specifier: workspace:*
+        version: link:../../packages/mjpeg
       dotenv:
         specifier: ^18.0.10
         version: 18.0.10
@@ -66,6 +91,15 @@ importers:
       vite:
         specifier: ^8.4.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)
+
+  packages/mjpeg:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/shared: {}
 
