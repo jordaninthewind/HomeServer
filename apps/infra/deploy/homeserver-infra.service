@@ -2,6 +2,7 @@
 #   sudo cp apps/infra/deploy/homeserver-infra.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now homeserver-infra
 # Edit User and WorkingDirectory first if your user or checkout path differ.
+
 [Unit]
 Description=HomeServer camera capture (Pi)
 # Listens on the Tailscale address, so start after tailscaled. The service also waits for the
@@ -10,10 +11,10 @@ After=network-online.target tailscaled.service
 Wants=network-online.target tailscaled.service
 
 [Service]
-User=pi
-WorkingDirectory=/home/pi/HomeServer/apps/infra
+User=jordan
+WorkingDirectory=/home/jordan/Dev/HomeServer/apps/infra
 Environment=NODE_ENV=production
-ExecStart=/usr/bin/env node dist/index.js
+ExecStart=/home/jordan/.local/share/mise/installs/node/25/bin/node dist/index.js
 Restart=always
 RestartSec=5
 
