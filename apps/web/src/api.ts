@@ -38,7 +38,8 @@ export const api = {
   snapshots: (limit: number, before?: string) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (before) params.set("before", before);
-    return request<SnapshotList>(`/api/snapshots?${params}`);
+    // A request that never answers would block the gallery's later loads.
+    return request<SnapshotList>(`/api/snapshots?${params}`, { signal: AbortSignal.timeout(15_000) });
   },
   takeSnapshot: () => request<Snapshot>("/api/snapshots", { method: "POST" }),
   deleteSnapshots: (names: string[]) =>

@@ -1,6 +1,6 @@
 import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { Snapshot, SnapshotKind } from "@homeserver/shared";
+import type { Snapshot, SnapshotKind, SnapshotList } from "@homeserver/shared";
 
 // motion_ files come from the old motion sensor; they are listed and pruned like the rest.
 // e.g. timelapse_20261127T194453380Z.jpg, or manual_20261127T194453380Z_1.jpg on a name clash
@@ -31,23 +31,36 @@ function parse(name: string): Snapshot | null {
   if (!m) return null;
   const [, kind, date, hh, mm, ss, ms] = m as unknown as [string, SnapshotKind, string, string, string, string, string];
   const takenAt = `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T${hh}:${mm}:${ss}.${ms}Z`;
-  return { name, url: `/snapshots/${encodeURIComponent(name)}`, kind, takenAt };
+  const encoded = encodeURIComponent(name);
+  return { name, url: `/snapshots/${encoded}`, thumbUrl: `/api/snapshots/${encoded}/thumb`, kind, takenAt };
 }
 
-/** Newest-first snapshots, sorted by the timestamp in the filename (no stat per file). */
-export async function listSnapshots(dir: string, limit: number, before?: string): Promise<Snapshot[]> {
+/** Newest first. The name breaks ties, so paging never skips photos taken in the same millisecond. */
+function compare(a: Snapshot, b: Snapshot): number {
+  if (a.takenAt !== b.takenAt) return a.takenAt < b.takenAt ? 1 : -1;
+  return a.name < b.name ? 1 : a.name > b.name ? -1 : 0;
+}
+
+/**
+ * Newest-first snapshots, sorted by the timestamp in the filename (no stat per file).
+ * `before` is a snapshot's name (even one since deleted) or a timestamp.
+ */
+export async function listSnapshots(dir: string, limit: number, before?: string): Promise<SnapshotList> {
   let names: string[];
   try {
     names = await readdir(dir);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { snapshots: [], oldest: null };
     throw err;
   }
-  return names
-    .map(parse)
-    .filter((s): s is Snapshot => s !== null && (!before || s.takenAt < before))
-    .sort((a, b) => (a.takenAt < b.takenAt ? 1 : a.takenAt > b.takenAt ? -1 : 0))
-    .slice(0, limit);
+  const all = names.map(parse).filter((s): s is Snapshot => s !== null).sort(compare);
+  const last = all.at(-1);
+  const cursor = before ? parse(before) : null;
+  const matching = all.filter((s) => (cursor ? compare(s, cursor) > 0 : !before || s.takenAt < before));
+  return {
+    snapshots: matching.slice(0, limit),
+    oldest: last ? { name: last.name, takenAt: last.takenAt } : null,
+  };
 }
 
 /** Delete this app's snapshots older than `maxAgeDays`. Returns how many were deleted. */

@@ -24,12 +24,16 @@ export type SnapshotKind = "timelapse" | "manual" | "motion";
 export interface Snapshot {
   name: string;
   url: string;
+  /** A small version, for grids. */
+  thumbUrl: string;
   kind: SnapshotKind;
   takenAt: string;
 }
 
 export interface SnapshotList {
   snapshots: Snapshot[];
+  /** The oldest snapshot there is (null if none), so a client can tell what's been pruned and when it has them all. */
+  oldest: { name: string; takenAt: string } | null;
 }
 
 export interface DeleteSnapshotsRequest {

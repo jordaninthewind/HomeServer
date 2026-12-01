@@ -9,6 +9,7 @@ import { apiRoutes } from "./routes/api.js";
 import { detectorRoutes } from "./routes/detector.js";
 import { streamRoutes } from "./routes/stream.js";
 import { SettingsStore } from "./settings.js";
+import { Thumbnails } from "./thumbnails.js";
 import { Timelapse } from "./timelapse.js";
 
 const app = Fastify({
@@ -44,7 +45,10 @@ settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
 const detector = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
 detector.start();
 
-await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, snapshotDir: config.snapshotDir, infraUrl: config.cameraUrl });
+const thumbnails = new Thumbnails({ snapshotDir: config.snapshotDir, dir: config.thumbnailDir, log: app.log });
+thumbnails.start();
+
+await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, thumbnails, snapshotDir: config.snapshotDir, infraUrl: config.cameraUrl });
 await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
 await app.register(streamRoutes, { prefix: "/stream", camera });
 
@@ -89,6 +93,7 @@ async function shutdown(signal: string) {
   app.log.info(`${signal} received, shutting down`);
   timelapse.stop();
   detector.stop();
+  thumbnails.stop();
   camera.stop();
   await app.close();
   process.exit(0);

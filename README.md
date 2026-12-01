@@ -67,7 +67,7 @@ reached from the LAN or the internet, only from your tailnet. At boot it waits f
 | `pnpm build:infra` | Builds only the Pi capture service (and the packages it uses).                   |
 | `pnpm start:infra` | Runs the built Pi capture service (systemd does this on the Pi).                 |
 | `pnpm typecheck`   | Typechecks everything without building.                                          |
-| `pnpm test`        | Runs the server and capture service tests.                                       |
+| `pnpm test`        | Runs the tests.                                                                  |
 
 ### Developing off the Pi
 
@@ -82,7 +82,8 @@ set `PORT` to something else, e.g. `5050`.
 | -------------------------- | -------------------------------------------- |
 | `GET /stream/video`        | Live MJPEG stream (use as an `<img>` src)    |
 | `GET /api/health`          | Server and camera status                     |
-| `GET /api/snapshots`       | Recent snapshots (`?limit=`, `?before=`)     |
+| `GET /api/snapshots`       | Recent snapshots (`?limit=`, `?before=<name or timestamp>`)     |
+| `GET /api/snapshots/<name>/thumb` | A small version of a snapshot, cached in `DATA_DIR/thumbnails` |
 | `POST /api/snapshots`      | Save the current frame                       |
 | `DELETE /api/snapshots/<name>` | Delete one snapshot                      |
 | `POST /api/snapshots/delete`   | Delete several: `{"names": [...]}`       |
