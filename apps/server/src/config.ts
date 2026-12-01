@@ -47,6 +47,8 @@ export const config = {
   settingsFile: path.join(dir("DATA_DIR", "data"), "settings.json"),
   /** Spot detector region, references and their frames. */
   detectorDir: path.join(dir("DATA_DIR", "data"), "detector"),
+  /** Cached gallery thumbnails; safe to delete. */
+  thumbnailDir: path.join(dir("DATA_DIR", "data"), "thumbnails"),
 
   /** Built web UI. Missing in development, where Vite serves the UI instead. */
   webDist: dir("WEB_DIST", "apps/web/dist"),

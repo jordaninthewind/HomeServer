@@ -12,12 +12,14 @@ import type {
 import type { RemoteCamera } from "../camera.js";
 import { INTERVAL_LIMITS, validateInterval, type SettingsStore } from "../settings.js";
 import { deleteSnapshot, isSnapshotName, listSnapshots, saveSnapshot } from "../snapshots.js";
+import type { Thumbnails } from "../thumbnails.js";
 import type { Timelapse } from "../timelapse.js";
 
 export interface ApiOptions {
   camera: RemoteCamera;
   timelapse: Timelapse;
   settings: SettingsStore;
+  thumbnails: Thumbnails;
   snapshotDir: string;
   /** The Pi capture service, which owns the sensors. */
   infraUrl: string;
@@ -25,7 +27,7 @@ export interface ApiOptions {
 
 const MAX_BULK_DELETE = 500;
 
-export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, snapshotDir, infraUrl }) => {
+export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, thumbnails, snapshotDir, infraUrl }) => {
   app.get("/health", async (): Promise<HealthResponse> => ({
     status: "ok",
     timestamp: new Date().toISOString(),
@@ -84,9 +86,15 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
     "/snapshots",
     async (req): Promise<SnapshotList> => {
       const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 200);
-      return { snapshots: await listSnapshots(snapshotDir, limit, req.query.before) };
+      return listSnapshots(snapshotDir, limit, req.query.before);
     },
   );
+
+  app.get<{ Params: { name: string } }>("/snapshots/:name/thumb", async (req, reply) => {
+    const thumb = await thumbnails.get(req.params.name);
+    if (!thumb) return reply.code(404).send({ error: "snapshot not found" } satisfies ApiError);
+    return reply.header("Cache-Control", "private, max-age=86400, immutable").type("image/jpeg").send(thumb);
+  });
 
   /** Save the current frame as a snapshot. */
   app.post("/snapshots", async (_req, reply) => {
@@ -103,6 +111,7 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
     if (!(await deleteSnapshot(snapshotDir, name))) {
       return reply.code(404).send({ error: `snapshot '${name}' not found` } satisfies ApiError);
     }
+    await thumbnails.remove(name);
     req.log.info(`snapshots: deleted ${name}`);
     return reply.code(204).send();
   });
@@ -131,6 +140,7 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
       const result: DeleteSnapshotsResponse = { deleted: [], missing: [] };
       for (const name of names) {
         (await deleteSnapshot(snapshotDir, name) ? result.deleted : result.missing).push(name);
+        await thumbnails.remove(name);
       }
       req.log.info(`snapshots: deleted ${result.deleted.length} (${result.missing.length} already gone)`);
       return result;

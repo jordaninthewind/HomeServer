@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Snapshot } from "@homeserver/shared";
 import { api } from "../api";
 import { usePageVisible } from "../hooks";
 import { useTabActive } from "../tabs";
 import { formatDateTime, formatDay } from "../format";
+import { SnapshotFeed } from "../snapshotFeed";
 import { ConfirmButton } from "./ConfirmButton";
 import { Icon } from "./LiveView";
-
-const PAGE_SIZE = 24;
 
 const KIND_LABEL: Record<Snapshot["kind"], string> = {
   timelapse: "Timelapse",
@@ -23,39 +22,38 @@ const ICONS = {
 };
 
 interface Props {
-  /** A snapshot just taken from the live view, to show without waiting for a refresh. */
-  latest: Snapshot | null;
   /** How often to check for new snapshots. */
   refreshMs: number;
 }
 
-export function Gallery({ latest, refreshMs }: Props) {
+export function Gallery({ refreshMs }: Props) {
   const pageVisible = usePageVisible();
   const tabActive = useTabActive();
   const visible = pageVisible && tabActive;
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [feed] = useState(() => new SnapshotFeed(api));
+  const { snapshots, hasMore } = useSyncExternalStore(feed.subscribe, feed.getState);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  // By name, not position: new photos arriving at the top shift every position.
+  const [openName, setOpenName] = useState<string | null>(null);
+  const openIndex = openName === null ? -1 : snapshots.findIndex((s) => s.name === openName);
   const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [marked, setMarked] = useState<Set<string>>(new Set());
+  // Ignore marks on photos that have since been pruned or deleted elsewhere.
+  const selected = new Set(snapshots.map((s) => s.name).filter((n) => marked.has(n)));
   const [deleting, setDeleting] = useState(false);
 
-  // Fetch the newest page, keeping any older pages already loaded.
   const refresh = useCallback(async () => {
     try {
-      const { snapshots: newest } = await api.snapshots(PAGE_SIZE);
-      setSnapshots((current) => mergeNewest(newest, current));
-      setHasMore((more) => more || newest.length === PAGE_SIZE);
+      await feed.refresh();
       setError(null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [feed]);
 
   useEffect(() => {
     if (!visible) return;
@@ -65,10 +63,6 @@ export function Gallery({ latest, refreshMs }: Props) {
   }, [visible, refresh, refreshMs]);
 
   useEffect(() => {
-    if (latest) setSnapshots((current) => mergeNewest([latest], current));
-  }, [latest]);
-
-  useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 3_000);
     return () => clearTimeout(timer);
@@ -76,20 +70,17 @@ export function Gallery({ latest, refreshMs }: Props) {
 
   // Escape leaves select mode (the lightbox handles Escape itself when open).
   useEffect(() => {
-    if (!selecting || openIndex !== null) return;
+    if (!selecting || openIndex !== -1) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && exitSelecting();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [selecting, openIndex]);
 
   const loadMore = async () => {
-    const oldest = snapshots.at(-1);
-    if (!oldest) return;
     setLoading(true);
     try {
-      const { snapshots: older } = await api.snapshots(PAGE_SIZE, oldest.takenAt);
-      setSnapshots((current) => [...current, ...older.filter((s) => !current.some((c) => c.name === s.name))]);
-      setHasMore(older.length === PAGE_SIZE);
+      await feed.loadMore();
+      setError(null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -101,17 +92,15 @@ export function Gallery({ latest, refreshMs }: Props) {
   const deleteNames = async (names: string[]): Promise<boolean> => {
     setDeleting(true);
     try {
-      const { deleted, missing } = await api.deleteSnapshots(names);
-      const gone = new Set([...deleted, ...missing]);
-      setSnapshots((current) => current.filter((s) => !gone.has(s.name)));
-      setSelected((current) => new Set([...current].filter((n) => !gone.has(n))));
-      setNotice({ text: `Deleted ${deleted.length} photo${deleted.length === 1 ? "" : "s"}` });
+      const count = await feed.delete(names);
+      setNotice({ text: `Deleted ${count} photo${count === 1 ? "" : "s"}` });
       return true;
     } catch (err) {
       setNotice({ text: `Couldn't delete: ${(err as Error).message}`, error: true });
       return false;
     } finally {
       setDeleting(false);
+      void refresh();
     }
   };
 
@@ -122,20 +111,21 @@ export function Gallery({ latest, refreshMs }: Props) {
   const deleteOpen = async (index: number) => {
     const snapshot = snapshots[index];
     if (!snapshot) return;
-    const remaining = snapshots.length - 1;
+    // Move on to the next older photo, or the next newer one at the end of the list.
+    const next = snapshots[index + 1] ?? snapshots[index - 1];
     if (await deleteNames([snapshot.name])) {
-      // Stay at the same position, which now shows the next older photo.
-      setOpenIndex(remaining === 0 ? null : Math.min(index, remaining - 1));
+      // Unless the viewer has been moved or closed in the meantime.
+      setOpenName((open) => (open === snapshot.name ? (next?.name ?? null) : open));
     }
   };
 
   const exitSelecting = () => {
     setSelecting(false);
-    setSelected(new Set());
+    setMarked(new Set());
   };
 
   const toggle = (names: string[], on?: boolean) =>
-    setSelected((current) => {
+    setMarked((current) => {
       const next = new Set(current);
       const select = on ?? !names.every((n) => next.has(n));
       for (const n of names) {
@@ -238,11 +228,15 @@ export function Gallery({ latest, refreshMs }: Props) {
                     <button
                       type="button"
                       className={`thumb${isSelected ? " thumb--selected" : ""}`}
-                      onClick={() => (selecting ? toggle([snapshot.name]) : setOpenIndex(index))}
+                      onClick={() => (selecting ? toggle([snapshot.name]) : setOpenName(snapshot.name))}
                       aria-pressed={selecting ? isSelected : undefined}
                     >
                       <img
-                        src={snapshot.url}
+                        src={snapshot.thumbUrl}
+                        // If the thumbnail can't be made, show the photo itself.
+                        onError={(e) => {
+                          if (!e.currentTarget.src.endsWith(snapshot.url)) e.currentTarget.src = snapshot.url;
+                        }}
                         alt={`${KIND_LABEL[snapshot.kind]} at ${formatDateTime(snapshot.takenAt)}`}
                         loading="lazy"
                         decoding="async"
@@ -275,25 +269,18 @@ export function Gallery({ latest, refreshMs }: Props) {
         </div>
       )}
 
-      {openIndex !== null && snapshots[openIndex] && (
+      {snapshots[openIndex] && (
         <Lightbox
           snapshot={snapshots[openIndex]}
           position={`${openIndex + 1} of ${snapshots.length}`}
           deleting={deleting}
           onDelete={() => void deleteOpen(openIndex)}
-          onClose={() => setOpenIndex(null)}
-          onNewer={openIndex > 0 ? () => setOpenIndex(openIndex - 1) : undefined}
-          onOlder={openIndex < snapshots.length - 1 ? () => setOpenIndex(openIndex + 1) : undefined}
+          onClose={() => setOpenName(null)}
+          onNewer={openIndex > 0 ? () => setOpenName(snapshots[openIndex - 1]!.name) : undefined}
+          onOlder={openIndex < snapshots.length - 1 ? () => setOpenName(snapshots[openIndex + 1]!.name) : undefined}
         />
       )}
     </section>
-  );
-}
-
-function mergeNewest(newest: Snapshot[], current: Snapshot[]): Snapshot[] {
-  const seen = new Set(newest.map((s) => s.name));
-  return [...newest, ...current.filter((s) => !seen.has(s.name))].sort((a, b) =>
-    a.takenAt < b.takenAt ? 1 : a.takenAt > b.takenAt ? -1 : 0,
   );
 }
 

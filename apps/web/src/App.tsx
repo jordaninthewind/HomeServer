@@ -60,7 +60,7 @@ export function App() {
                 />
               )}
               {id === "parking" && <ParkingPanel detector={detector} aspect={aspect} />}
-              {id === "photos" && <Gallery latest={latestSnapshot} refreshMs={galleryRefreshMs} />}
+              {id === "photos" && <Gallery refreshMs={galleryRefreshMs} />}
               {id === "settings" && (
                 <SettingsPanel settings={settings} autoStream={autoStream} onAutoStreamChange={setAutoStream} />
               )}
