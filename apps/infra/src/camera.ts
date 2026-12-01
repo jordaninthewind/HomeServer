@@ -10,6 +10,10 @@ const RESTART_DELAY_MAX_MS = 30_000;
 const HEALTHY_RUN_MS = 60_000;
 /** The camera counts as live if a frame arrived this recently. */
 const LIVE_WINDOW_MS = 3_000;
+/** Restart rpicam-vid if it's running but delivers no frames for this long. */
+const STALL_MS = 10_000;
+/** How long a stalled rpicam-vid gets to exit after SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 2_000;
 const MOCK_IMAGE = new URL("../assets/test-pattern.jpg", import.meta.url);
 
 export interface CameraOptions {
@@ -18,16 +22,22 @@ export interface CameraOptions {
   fps: number;
   mock: boolean;
   log: Logger;
+  /** Overrides for tests. */
+  command?: string;
+  stallMs?: number;
+  killGraceMs?: number;
 }
 
 /**
  * Runs rpicam-vid, parses MJPEG frames from its stdout, and restarts it with
- * backoff whenever it exits. Emits "frame" with each JPEG.
+ * backoff whenever it exits or stops delivering frames. Emits "frame" with each JPEG.
  */
 export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   private proc: ChildProcess | undefined;
   private restartTimer: NodeJS.Timeout | undefined;
   private mockTimer: NodeJS.Timeout | undefined;
+  private stallTimer: NodeJS.Timeout | undefined;
+  private killTimer: NodeJS.Timeout | undefined;
   private stopping = false;
   private restartDelayMs = 1_000;
   private latest: Buffer | undefined;
@@ -50,6 +60,7 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
     this.stopping = true;
     clearTimeout(this.restartTimer);
     clearInterval(this.mockTimer);
+    clearTimeout(this.stallTimer);
     if (this.proc && this.proc.exitCode === null) this.proc.kill("SIGTERM");
   }
 
@@ -102,13 +113,17 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   }
 
   private spawnProcess(): void {
-    const { width, height, fps, log } = this.opts;
+    const {
+      width, height, fps, log,
+      command = "rpicam-vid", stallMs = STALL_MS, killGraceMs = KILL_GRACE_MS,
+    } = this.opts;
     const startedAt = Date.now();
     const stderrTail: string[] = [];
     let finished = false;
+    let stalled = false;
 
     const proc = spawn(
-      "rpicam-vid",
+      command,
       [
         "--nopreview",
         "--timeout", "0",
@@ -122,8 +137,20 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
     );
     this.proc = proc;
 
+    // rpicam-vid can hang without exiting; killing it triggers the normal restart below.
+    const stallTimer = setTimeout(() => {
+      stalled = true;
+      log.warn(`camera: no frames for ${stallMs / 1000}s; killing rpicam-vid`);
+      proc.kill("SIGTERM");
+      this.killTimer = setTimeout(() => proc.kill("SIGKILL"), killGraceMs);
+    }, stallMs);
+    this.stallTimer = stallTimer;
+
     const parse = createMjpegParser(
-      (frame) => this.onFrame(frame),
+      (frame) => {
+        if (!stalled && !finished && !this.stopping) stallTimer.refresh();
+        this.onFrame(frame);
+      },
       () => log.warn(`camera: no frame end within ${MAX_FRAME_BYTES} bytes; discarding`),
     );
     proc.stdout?.on("data", parse);
@@ -141,8 +168,10 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
     const finish = (reason: string) => {
       if (finished) return;
       finished = true;
+      clearTimeout(stallTimer);
+      clearTimeout(this.killTimer);
       if (this.stopping) return;
-      this.lastError = stderrTail.at(-1) ?? reason;
+      this.lastError = stalled ? `rpicam-vid sent no frames for ${stallMs / 1000}s` : (stderrTail.at(-1) ?? reason);
       log.error(`camera: rpicam-vid ${reason}; last output:\n${stderrTail.join("\n") || "(none)"}`);
       this.scheduleRestart(startedAt);
     };

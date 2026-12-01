@@ -7,6 +7,6 @@ export const streamRoutes: FastifyPluginAsync<{ camera: RemoteCamera }> = async 
   app.get("/video", (req, reply) => {
     reply.hijack();
     reply.raw.on("close", () => req.log.debug("stream: client disconnected"));
-    writeMjpegStream(reply.raw, camera.latestFrame, (send) => camera.watch(send));
+    writeMjpegStream(reply.raw, camera.status().live ? camera.latestFrame : undefined, (send) => camera.watch(send));
   });
 };

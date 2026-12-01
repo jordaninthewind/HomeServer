@@ -79,6 +79,8 @@ export function writeMjpegStream(
     }
   };
 
+  // Send the headers now, even if no frame is ready, so the client knows it's connected.
+  res.flushHeaders();
   if (first) send(first);
   const unsubscribe = subscribe(send);
   res.on("close", unsubscribe);

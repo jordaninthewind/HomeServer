@@ -10,12 +10,18 @@ const POLL_MS = 1_000;
 /** How often to refresh the Pi's camera status (resolution, restarts, errors). */
 const STATUS_MS = 5_000;
 const STREAM_RETRY_MS = 2_000;
+/** Reconnect the live stream if it delivers nothing for this long (e.g. the Pi lost power mid-stream). */
+const STREAM_STALL_MS = 5_000;
+/** While the stream is open, go back to polling single frames once the newest is this old. */
+const STREAM_STALE_MS = 2_000;
 const REQUEST_TIMEOUT_MS = 4_000;
 
 export interface RemoteCameraOptions {
   /** Base URL of the Pi capture service (apps/infra), e.g. http://homepi:5100. */
   url: string;
   log: FastifyBaseLogger;
+  /** Overrides STREAM_STALL_MS (for tests). */
+  streamStallMs?: number;
 }
 
 /**
@@ -28,6 +34,7 @@ export interface RemoteCameraOptions {
 export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
   private readonly url: string;
   private readonly log: FastifyBaseLogger;
+  private readonly streamStallMs: number;
   private latest: Buffer | undefined;
   private latestAt = 0;
   private remote: CameraStatus | null = null;
@@ -42,6 +49,7 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
     super();
     this.url = opts.url.replace(/\/+$/, "");
     this.log = opts.log;
+    this.streamStallMs = opts.streamStallMs ?? STREAM_STALL_MS;
     // One listener per stream viewer plus internal waiters; don't warn at 10.
     this.setMaxListeners(0);
   }
@@ -154,8 +162,8 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
   }
 
   private async pollFrame(): Promise<void> {
-    // While the live stream is open it already delivers every frame.
-    if (!this.stream) {
+    // While the live stream is flowing it already delivers every frame.
+    if (!this.stream || Date.now() - this.latestAt > STREAM_STALE_MS) {
       try {
         const res = await fetch(`${this.url}/frame.jpg`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
         // 503 means the Pi is up but its camera has no frame; /status explains why.
@@ -173,8 +181,18 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
     this.stream = controller;
     this.log.debug("camera: opening the live stream from the Pi");
 
+    // A connection that died without closing never ends by itself, so give up on a silent one.
+    // Timed per stream: polled frames keep `latestAt` fresh and would hide the stall.
+    const stall = setTimeout(
+      () => controller.abort(new Error(`no frames for ${this.streamStallMs} ms`)),
+      this.streamStallMs,
+    );
+
     const parse = createMjpegParser(
-      (frame) => this.onFrame(frame),
+      (frame) => {
+        stall.refresh();
+        this.onFrame(frame);
+      },
       () => this.log.warn(`camera: no frame end within ${MAX_FRAME_BYTES} bytes; discarding`),
     );
 
@@ -185,8 +203,12 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
         for await (const chunk of res.body) parse(Buffer.from(chunk));
         throw new Error("stream ended");
       } catch (err) {
-        if (controller.signal.aborted) return; // closed because the last viewer left
-        this.unreachable(err);
+        if (this.stream !== controller || this.stopped) return; // the last viewer left, or shutting down
+        // A stall doesn't mean the Pi is unreachable (its camera may be down); /status tells which.
+        if (controller.signal.aborted) this.log.debug(`camera: live stream stalled (${(err as Error).message})`);
+        else this.unreachable(err);
+      } finally {
+        clearTimeout(stall);
       }
       // Still wanted: reconnect after a pause (the 1 s frame poll covers the gap).
       if (this.stream === controller && !this.stopped) {

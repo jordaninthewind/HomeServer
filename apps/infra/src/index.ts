@@ -26,7 +26,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (pathname === "/stream") {
     log.debug(`stream: ${req.socket.remoteAddress} connected`);
     res.on("close", () => log.debug(`stream: ${req.socket.remoteAddress} disconnected`));
-    return writeMjpegStream(res, camera.latestFrame, (send) => {
+    // Only open with a live frame: the server counts every frame it receives as new.
+    return writeMjpegStream(res, camera.status().live ? camera.latestFrame : undefined, (send) => {
       camera.on("frame", send);
       return () => camera.off("frame", send);
     });
