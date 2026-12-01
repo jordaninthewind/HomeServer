@@ -42,11 +42,16 @@ export class SettingsStore extends EventEmitter<{ change: [Settings] }> {
   }
 
   async update(patch: Partial<Settings>): Promise<Settings> {
-    this.current = { ...this.current, ...patch };
-    const snapshot = this.get();
     // Serialize writes so two quick updates can't finish out of order.
-    this.writing = this.writing.then(() => this.save(snapshot));
-    await this.writing;
+    const run = this.writing.then(async () => {
+      const next = { ...this.current, ...patch };
+      await this.save(next);
+      this.current = next; // only once it's really saved
+    });
+    // A failed write must not fail the ones after it.
+    this.writing = run.catch(() => {});
+    await run;
+    const snapshot = this.get();
     this.emit("change", snapshot);
     return snapshot;
   }

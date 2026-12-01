@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -150,6 +150,8 @@ export interface DetectorOptions {
   intervalMs?: number;
   /** Consecutive identical results needed before the state changes, so a passer-by doesn't flip it. */
   confirmChecks?: number;
+  /** How long frames must be missing before the state becomes "offline", so a network blip doesn't reset it. */
+  offlineGraceMs?: number;
 }
 
 /**
@@ -163,6 +165,7 @@ export class SpotDetector {
   private readonly log: FastifyBaseLogger;
   private readonly intervalMs: number;
   private readonly confirmChecks: number;
+  private readonly offlineGraceMs: number;
 
   private stored: Stored;
   private timer: NodeJS.Timeout | null = null;
@@ -171,6 +174,8 @@ export class SpotDetector {
 
   private status: DetectorStatus = { kind: "unconfigured", label: null, since: null, checkedAt: null, swatch: null, scores: [] };
   private pending: { key: string; count: number } | null = null;
+  /** When the current run of checks without a frame began. */
+  private offlineSince: number | null = null;
   /** Set after a config change, so the next result is shown immediately instead of after confirmChecks. */
   private settleNext = true;
   private history: DetectorChange[] = [];
@@ -182,6 +187,7 @@ export class SpotDetector {
     this.log = opts.log;
     this.intervalMs = opts.intervalMs ?? 2_000;
     this.confirmChecks = opts.confirmChecks ?? 3;
+    this.offlineGraceMs = opts.offlineGraceMs ?? 15_000;
     this.stored = this.load();
   }
 
@@ -213,7 +219,7 @@ export class SpotDetector {
     return isReferenceId(id) && this.stored.references.some((r) => r.id === id) ? this.frameFile(id) : null;
   }
 
-  /** Move the region. Every reference is re-measured from its saved frame. */
+  /** Move the region. Every reference is re-measured from its saved frame; if one can't be, nothing changes. */
   setRegion(region: Region): Promise<void> {
     return this.exclusive(async () => {
       const references: StoredReference[] = [];
@@ -222,7 +228,10 @@ export class SpotDetector {
           const { cells, swatch } = await extractFeatures(await readFile(this.frameFile(ref.id)), region);
           references.push({ ...ref, cells, swatch });
         } catch (err) {
-          this.log.warn({ err }, `detector: dropping reference ${ref.id} (${ref.label}); its frame can't be read`);
+          this.log.warn({ err }, `detector: can't re-measure reference ${ref.id} (${ref.label})`);
+          throw new DetectorError(
+            `the area wasn't changed: the saved frame for "${ref.label}" can't be read. Try again, or delete that reference first.`,
+          );
         }
       }
       await this.save({ ...this.stored, region, references });
@@ -304,6 +313,18 @@ export class SpotDetector {
   }
 
   private apply(result: Omit<DetectorStatus, "since">): void {
+    if (result.kind === "offline") {
+      this.offlineSince ??= Date.now();
+      // Ride out short dropouts with the settled state. With nothing settled yet, there's nothing to keep.
+      const settled = this.status.kind === "match" || this.status.kind === "unknown";
+      if (settled && Date.now() - this.offlineSince < this.offlineGraceMs) {
+        this.pending = null; // confirming checks must be consecutive
+        return;
+      }
+    }
+    const offlineSince = this.offlineSince;
+    if (result.kind !== "offline") this.offlineSince = null;
+
     const key = `${result.kind}:${result.label ?? ""}`;
     const settledKey = `${this.status.kind}:${this.status.label ?? ""}`;
 
@@ -314,7 +335,10 @@ export class SpotDetector {
     this.settleNext = false;
 
     if (settle) {
-      const at = result.checkedAt ?? new Date().toISOString();
+      const at =
+        result.kind === "offline" && offlineSince !== null
+          ? new Date(offlineSince).toISOString() // when frames stopped, not when the grace period ended
+          : (result.checkedAt ?? new Date().toISOString());
       // The camera takes a moment to send its first frame; that's not worth a history entry.
       const startingUp = this.history.length === 0 && result.kind === "offline";
       this.status = { ...result, since: at };
@@ -351,24 +375,48 @@ export class SpotDetector {
 
   private load(): Stored {
     const defaults: Stored = { region: null, threshold: THRESHOLD_LIMITS.default, references: [] };
-    let raw: Partial<Stored>;
+    let raw: Partial<Stored> | null;
     try {
-      raw = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Stored>;
+      raw = JSON.parse(readFileSync(this.file, "utf8")) as Partial<Stored> | null;
+      if (!raw || typeof raw !== "object") throw new Error("not a JSON object");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        this.log.warn({ err }, `detector: could not read ${this.file}; starting empty`);
+        // Move it aside so the next save can't overwrite it. If even that fails, don't start.
+        const backup = this.backupFile();
+        renameSync(this.file, backup);
+        this.log.error({ err }, `detector: could not read ${this.file}; moved it to ${backup} and starting empty`);
       }
       return defaults;
     }
-    return {
+    const stored: Stored = {
       region: raw.region && validateRegion(raw.region) === null ? raw.region : null,
       threshold: typeof raw.threshold === "number" && validateThreshold(raw.threshold) === null
         ? raw.threshold
         : defaults.threshold,
       references: Array.isArray(raw.references)
-        ? raw.references.filter((r) => isReferenceId(r.id) && Array.isArray(r.cells) && r.cells.length === GRID * GRID)
+        ? raw.references.filter((r) => r && isReferenceId(r.id) && Array.isArray(r.cells) && r.cells.length === GRID * GRID)
         : [],
     };
+    // Same for a readable file with invalid parts: keep the original before they're dropped.
+    const dropped =
+      (raw.region != null && !stored.region) ||
+      (raw.threshold !== undefined && raw.threshold !== stored.threshold) ||
+      (raw.references !== undefined &&
+        (!Array.isArray(raw.references) || raw.references.length !== stored.references.length));
+    if (dropped) {
+      const backup = this.backupFile();
+      copyFileSync(this.file, backup);
+      // Save the valid part now, so restarts don't make another backup each time.
+      const tmp = `${this.file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(stored, null, 2) + "\n");
+      renameSync(tmp, this.file);
+      this.log.error(`detector: ignored invalid parts of ${this.file}; the original is at ${backup}`);
+    }
+    return stored;
+  }
+
+  private backupFile(): string {
+    return `${this.file}.${Date.now()}.bad`;
   }
 
   private async save(next: Stored): Promise<void> {

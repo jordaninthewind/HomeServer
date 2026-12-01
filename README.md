@@ -67,6 +67,7 @@ reached from the LAN or the internet, only from your tailnet. At boot it waits f
 | `pnpm build:infra` | Builds only the Pi capture service (and the packages it uses).                   |
 | `pnpm start:infra` | Runs the built Pi capture service (systemd does this on the Pi).                 |
 | `pnpm typecheck`   | Typechecks everything without building.                                          |
+| `pnpm test`        | Runs the server and capture service tests.                                       |
 
 ### Developing off the Pi
 
@@ -120,7 +121,8 @@ Watches one area of the frame and reports which saved reference it looks most li
 3. Adjust the threshold if needed: a reference only counts as a match if its colour difference is at or
    below it; otherwise the spot shows "Not recognized".
 
-The area is checked every 2 seconds, and the state changes after 3 matching checks in a row. Setup and
+The area is checked every 2 seconds, and the state changes after 3 matching checks in a row.
+Frames must be missing for about 15 seconds before it shows as offline, so a short dropout doesn't reset it. Setup and
 reference frames are saved in `data/detector/`. Moving the area re-measures every reference from its
 saved frame, so references don't need to be redone.
 

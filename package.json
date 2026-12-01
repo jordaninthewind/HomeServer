@@ -12,6 +12,7 @@
     "start": "pnpm --filter @homeserver/server start",
     "typecheck": "pnpm -r typecheck",
     "build:infra": "pnpm --filter @homeserver/infra... build",
-    "start:infra": "pnpm --filter @homeserver/infra start"
+    "start:infra": "pnpm --filter @homeserver/infra start",
+    "test": "pnpm -r test"
   }
 }
