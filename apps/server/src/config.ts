@@ -42,6 +42,10 @@ export const config = {
   timelapseIntervalSeconds: int("TIMELAPSE_INTERVAL", 60),
   /** Snapshots older than this are deleted; 0 keeps them forever. */
   snapshotRetentionDays: int("SNAPSHOT_RETENTION_DAYS", 7),
+  /** The oldest snapshots are deleted while they take more than this; 0 for no limit. */
+  snapshotMaxBytes: int("SNAPSHOT_MAX_MB", 0) * 1_000_000,
+  /** Snapshots aren't saved while the disk has less free than this. */
+  snapshotMinFreeBytes: int("SNAPSHOT_MIN_FREE_MB", 500) * 1_000_000,
 
   /** Settings changed from the UI are saved here. */
   settingsFile: path.join(dir("DATA_DIR", "data"), "settings.json"),

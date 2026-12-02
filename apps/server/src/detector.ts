@@ -6,6 +6,7 @@ import sharp from "sharp";
 import type { FastifyBaseLogger } from "fastify";
 import type {
   DetectorChange,
+  DetectorKind,
   DetectorReference,
   DetectorResponse,
   DetectorStatus,
@@ -21,6 +22,12 @@ sharp.cache(false);
 const GRID = 4;
 const SAMPLE = GRID * 8;
 const HISTORY_LIMIT = 50;
+const DETECTOR_KINDS: readonly DetectorKind[] = ["match", "unknown", "unconfigured", "offline"];
+
+interface SavedHistory {
+  status: Pick<DetectorStatus, "kind" | "label" | "since">;
+  history: DetectorChange[];
+}
 
 export const THRESHOLD_LIMITS = { min: 1, max: 100, default: 20 } as const;
 export const LABEL_MAX_LENGTH = 40;
@@ -162,6 +169,8 @@ export class SpotDetector {
   private readonly camera: RemoteCamera;
   private readonly dir: string;
   private readonly file: string;
+  private readonly historyFile: string;
+  private historyWrite: Promise<void> = Promise.resolve();
   private readonly log: FastifyBaseLogger;
   private readonly intervalMs: number;
   private readonly confirmChecks: number;
@@ -184,11 +193,13 @@ export class SpotDetector {
     this.camera = opts.camera;
     this.dir = opts.dir;
     this.file = path.join(opts.dir, "detector.json");
+    this.historyFile = path.join(opts.dir, "history.json");
     this.log = opts.log;
     this.intervalMs = opts.intervalMs ?? 2_000;
     this.confirmChecks = opts.confirmChecks ?? 3;
     this.offlineGraceMs = opts.offlineGraceMs ?? 15_000;
     this.stored = this.load();
+    this.loadHistory();
   }
 
   start(): void {
@@ -348,6 +359,7 @@ export class SpotDetector {
         this.history.unshift({ kind: result.kind, label: result.label, at });
         this.history.length = Math.min(this.history.length, HISTORY_LIMIT);
         this.log.info(`detector: ${result.kind === "match" ? result.label : result.kind}`);
+        this.saveHistory();
       }
     } else {
       // Keep the settled state, but show the latest measurements.
@@ -415,8 +427,59 @@ export class SpotDetector {
     return stored;
   }
 
-  private backupFile(): string {
-    return `${this.file}.${Date.now()}.bad`;
+  private backupFile(file = this.file): string {
+    return `${file}.${Date.now()}.bad`;
+  }
+
+  /** Restore the settled state and recent changes, so a restart doesn't reset "since" or the history. */
+  private loadHistory(): void {
+    let raw: Partial<SavedHistory> | null;
+    try {
+      raw = JSON.parse(readFileSync(this.historyFile, "utf8")) as Partial<SavedHistory> | null;
+      if (!raw || typeof raw !== "object") throw new Error("not a JSON object");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      const backup = this.backupFile(this.historyFile);
+      try {
+        renameSync(this.historyFile, backup);
+        this.log.warn({ err }, `detector: could not read ${this.historyFile}; moved it to ${backup}`);
+      } catch (renameErr) {
+        this.log.warn({ err: renameErr }, `detector: could not read ${this.historyFile}; starting without history`);
+      }
+      return;
+    }
+    const valid = (c: unknown): c is DetectorChange => {
+      const change = c as DetectorChange | null;
+      return (
+        !!change && DETECTOR_KINDS.includes(change.kind) && typeof change.at === "string" &&
+        (change.label === null || typeof change.label === "string")
+      );
+    };
+    if (Array.isArray(raw.history)) this.history = raw.history.filter(valid).slice(0, HISTORY_LIMIT);
+    // Only states that mean something without a fresh look; the first check corrects anything stale.
+    const settled = raw.status;
+    if (valid({ ...settled, at: settled?.since }) && settled!.kind !== "unconfigured") {
+      const { kind, label, since } = settled!;
+      this.status = { kind, label, since, checkedAt: null, swatch: null, scores: [] };
+    }
+  }
+
+  private saveHistory(): void {
+    const { kind, label, since } = this.status;
+    const data: SavedHistory = { status: { kind, label, since }, history: this.history };
+    const tmp = `${this.historyFile}.tmp`;
+    this.historyWrite = this.historyWrite
+      .then(async () => {
+        await mkdir(this.dir, { recursive: true });
+        await writeFile(tmp, JSON.stringify(data, null, 2) + "\n");
+        await rename(tmp, this.historyFile);
+      })
+      .catch((err) => this.log.warn({ err }, "detector: could not save the history"));
+  }
+
+  /** Wait for history writes to finish (for tests and shutdown). */
+  flush(): Promise<void> {
+    return this.historyWrite;
   }
 
   private async save(next: Stored): Promise<void> {

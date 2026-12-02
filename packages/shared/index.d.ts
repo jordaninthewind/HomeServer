@@ -58,6 +58,22 @@ export interface TimelapseStatus {
   lastCaptureAt: string | null;
 }
 
+export interface StorageStatus {
+  /** Null until the snapshot folder has been counted, shortly after startup. */
+  photos: number | null;
+  bytes: number | null;
+  /** Free space on the snapshot folder's disk; null if unknown. */
+  freeBytes: number | null;
+  /** True while snapshots aren't being saved for lack of space. */
+  full: boolean;
+  /** Snapshots older than this are deleted; 0 keeps them forever. */
+  retentionDays: number;
+  /** The oldest snapshots are deleted past this; 0 for no limit. */
+  maxBytes: number;
+  /** Snapshots aren't saved while less than this is free. */
+  minFreeBytes: number;
+}
+
 export interface SettingsResponse {
   settings: Settings;
   timelapse: TimelapseStatus;
@@ -65,6 +81,7 @@ export interface SettingsResponse {
     minIntervalSeconds: number;
     maxIntervalSeconds: number;
   };
+  storage: StorageStatus;
 }
 
 // --- Spot detector: classifies a fixed region of the frame against saved references ---
@@ -95,12 +112,14 @@ export interface ReferenceScore {
   distance: number;
 }
 
+export type DetectorKind = "match" | "unknown" | "unconfigured" | "offline";
+
 export interface DetectorStatus {
   /**
    * "unconfigured": no region or references yet. "unknown": nothing is within the threshold.
    * "offline": no camera frame to look at.
    */
-  kind: "match" | "unknown" | "unconfigured" | "offline";
+  kind: DetectorKind;
   /** The settled state's label when kind is "match". */
   label: string | null;
   /** When the settled state began. */
@@ -124,7 +143,7 @@ export interface DetectorResponse {
   threshold: number;
   references: DetectorReference[];
   status: DetectorStatus;
-  /** Recent state changes, newest first. Kept in memory only. */
+  /** Recent state changes, newest first. Kept across restarts. */
   history: DetectorChange[];
 }
 

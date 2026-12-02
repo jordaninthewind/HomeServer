@@ -1,4 +1,4 @@
-import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Snapshot, SnapshotKind, SnapshotList } from "@homeserver/shared";
 
@@ -63,31 +63,9 @@ export async function listSnapshots(dir: string, limit: number, before?: string)
   };
 }
 
-/** Delete this app's snapshots older than `maxAgeDays`. Returns how many were deleted. */
-export async function pruneSnapshots(dir: string, maxAgeDays: number): Promise<number> {
-  if (maxAgeDays <= 0) return 0;
-  let names: string[];
-  try {
-    names = await readdir(dir);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw err;
-  }
-  const cutoff = Date.now() - maxAgeDays * 86_400_000;
-  let deleted = 0;
-  for (const name of names) {
-    if (!NAME_RE.test(name)) continue;
-    const file = path.join(dir, name);
-    try {
-      if ((await stat(file)).mtimeMs < cutoff) {
-        await unlink(file);
-        deleted++;
-      }
-    } catch {
-      // Already gone, or not ours to delete: skip it and keep pruning the rest.
-    }
-  }
-  return deleted;
+/** Newest first, like listSnapshots. Both must be snapshot names. */
+export function compareSnapshotNames(a: string, b: string): number {
+  return compare(parse(a)!, parse(b)!);
 }
 
 /** True for names this app creates. Rejects anything with a path in it. */

@@ -97,8 +97,10 @@ export function App() {
     const photos: TabSummary = {
       label: "Photos",
       icon: TAB_ICONS.photos,
-      value: lastAt ? formatAgo(Date.parse(lastAt), now.getTime()) : "No photos yet",
-      tone: "muted",
+      value: settings.data?.storage.full ? "Disk full"
+        : lastAt ? formatAgo(Date.parse(lastAt), now.getTime())
+        : "No photos yet",
+      tone: settings.data?.storage.full ? "warn" : "muted",
     };
 
     const settingsTab: TabSummary = {
