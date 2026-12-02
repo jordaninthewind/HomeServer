@@ -7,7 +7,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @homeserver/infra --filter @homeserver/server --filter @homeserver/web dev",
+    "dev": "pnpm --parallel --filter @homeserver/server --filter @homeserver/web dev",
     "build": "pnpm -r build",
     "start": "pnpm --filter @homeserver/server start",
     "typecheck": "pnpm -r typecheck",
