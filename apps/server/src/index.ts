@@ -2,11 +2,14 @@ import Fastify from "fastify";
 import fastifyStatic from "@fastify/static";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
+import { ParkingAlerts } from "./alerts.js";
 import { config } from "./config.js";
 import { RemoteCamera } from "./camera.js";
 import { SpotDetector } from "./detector.js";
 import { apiRoutes } from "./routes/api.js";
+import { PushService } from "./push.js";
 import { detectorRoutes } from "./routes/detector.js";
+import { pushRoutes } from "./routes/push.js";
 import { streamRoutes } from "./routes/stream.js";
 import { SettingsStore } from "./settings.js";
 import { SnapshotStorage } from "./storage.js";
@@ -57,10 +60,23 @@ timelapse.start();
 settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
 
 const detector = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
+
+// Parking notifications, by Web Push to each browser that turns them on.
+const push = new PushService({ dir: config.pushDir, subject: config.pushSubject, log: app.log });
+await push.init();
+const { status: restored, history } = detector.response();
+const lastSeen = history.find((c) => c.kind === "match" || c.kind === "unknown");
+const alerts = new ParkingAlerts({
+  initial: restored,
+  lastSeen: lastSeen && { kind: lastSeen.kind, label: lastSeen.label, since: lastSeen.at },
+  send: ({ message, events }) => void push.notify(message, events),
+});
+detector.on("change", (state, cause) => alerts.update(state, cause));
 detector.start();
 
 await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, thumbnails, storage, snapshotDir: config.snapshotDir, infraUrl: config.cameraUrl });
 await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
+await app.register(pushRoutes, { prefix: "/api/push", push });
 await app.register(streamRoutes, { prefix: "/stream", camera });
 
 // Saved snapshots, at /snapshots/<name>.jpg
@@ -103,6 +119,7 @@ async function shutdown(signal: string) {
   app.log.info(`${signal} received, shutting down`);
   timelapse.stop();
   detector.stop();
+  alerts.stop();
   await detector.flush();
   thumbnails.stop();
   storage.stop();

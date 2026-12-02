@@ -101,6 +101,9 @@ set `PORT` to something else, e.g. `5050`.
 | `PATCH /api/detector`      | Set the area and/or threshold: `{"region": {"x","y","width","height"}, "threshold": 20}` (0–1 coordinates) |
 | `POST /api/detector/references` | Save a reference: `{"label": "Our car"}`, or add `"snapshot": "<name>"` to use a saved photo |
 | `PATCH`/`DELETE /api/detector/references/<id>` | Rename (`{"label"}`) or delete a reference |
+| `GET /api/push`            | The public key browsers subscribe with       |
+| `GET`/`PUT`/`DELETE /api/push/devices/<id>` | A device's notification settings: `{"subscription", "events": ["spot", "unknown", "offline"]}`; `<id>` is the SHA-256 of its push endpoint |
+| `POST /api/push/devices/<id>/test` | Send that device a test notification |
 | `GET /snapshots/<name>`    | A saved snapshot                             |
 | `GET /api/sensors[/<id>]`  | Sensor readings from the Pi (none registered yet) |
 
@@ -143,6 +146,24 @@ Frames must be missing for about 15 seconds before it shows as offline, so a sho
 reference frames and recent changes are saved in `data/detector/`, so a restart keeps them.
 Moving the area re-measures every reference from its
 saved frame, so references don't need to be redone.
+
+## Notifications
+
+Each phone or browser can get a notification when the parking spot changes (a saved reference such as
+"Our car" or "Empty"), when something unrecognized is in it, and when the camera goes offline or comes
+back. Turn them on in Settings → Notifications on each device, and use "Send a test" to check.
+
+- They need HTTPS, so open the UI through the ngrok address, not the server's IP.
+- On iPhone and iPad (iOS 16.4+), first add HomeServer to the Home Screen (Share → Add to Home Screen)
+  and open it from there; Safari tabs can't receive them.
+- At most one is sent per minute: if the spot flickers, you get the latest state once the minute is up,
+  or nothing if it ended where it was. The camera must be offline for 2 minutes before you're told,
+  so a quick Pi reboot goes unnoticed. Editing the parking setup never notifies.
+- They're sent with Web Push, through the browser maker's push service (Google, Apple, Mozilla). The
+  server's keys and the list of devices are in `data/push/`. Deleting `vapid.json` makes new keys,
+  after which each device has to turn notifications on again.
+- If iPhone notifications don't arrive, set `PUSH_SUBJECT` to your own `mailto:` address; Apple rejects
+  some placeholder contacts.
 
 ## Adding a sensor
 

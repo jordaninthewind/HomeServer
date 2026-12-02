@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { copyFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -161,11 +162,17 @@ export interface DetectorOptions {
   offlineGraceMs?: number;
 }
 
+/** A settled state, and whether it came from watching the spot or from editing the setup. */
+export type DetectorEvents = {
+  change: [state: Pick<DetectorStatus, "kind" | "label" | "since">, cause: "observed" | "config"];
+};
+
 /**
  * Watches one region of the camera frame and reports which saved reference it looks most like.
  * References are full frames saved under `dir`, so they can be re-measured when the region moves.
+ * Emits "change" for each new entry in the history.
  */
-export class SpotDetector {
+export class SpotDetector extends EventEmitter<DetectorEvents> {
   private readonly camera: RemoteCamera;
   private readonly dir: string;
   private readonly file: string;
@@ -187,9 +194,12 @@ export class SpotDetector {
   private offlineSince: number | null = null;
   /** Set after a config change, so the next result is shown immediately instead of after confirmChecks. */
   private settleNext = true;
+  /** Set after a config change, so the change it causes isn't reported as something that happened in the spot. */
+  private configChanged = false;
   private history: DetectorChange[] = [];
 
   constructor(opts: DetectorOptions) {
+    super();
     this.camera = opts.camera;
     this.dir = opts.dir;
     this.file = path.join(opts.dir, "detector.json");
@@ -343,7 +353,9 @@ export class SpotDetector {
     // Problems with the setup or camera show at once; changes in what's parked need confirming.
     const immediate = this.settleNext || result.kind === "unconfigured" || result.kind === "offline";
     const settle = key !== settledKey && (immediate || this.pending.count >= this.confirmChecks);
+    const cause = this.configChanged ? "config" : "observed";
     this.settleNext = false;
+    this.configChanged = false;
 
     if (settle) {
       const at =
@@ -360,6 +372,7 @@ export class SpotDetector {
         this.history.length = Math.min(this.history.length, HISTORY_LIMIT);
         this.log.info(`detector: ${result.kind === "match" ? result.label : result.kind}`);
         this.saveHistory();
+        this.emit("change", { kind: result.kind, label: result.label, since: at }, cause);
       }
     } else {
       // Keep the settled state, but show the latest measurements.
@@ -379,6 +392,7 @@ export class SpotDetector {
     this.queue = run.catch(() => {});
     return run.then(async (value) => {
       this.settleNext = true;
+      this.configChanged = true;
       this.pending = null;
       await this.check();
       return value;

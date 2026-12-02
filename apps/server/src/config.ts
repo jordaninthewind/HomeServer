@@ -54,6 +54,14 @@ export const config = {
   /** Cached gallery thumbnails; safe to delete. */
   thumbnailDir: path.join(dir("DATA_DIR", "data"), "thumbnails"),
 
+  /** Notification keys and the devices that turned notifications on. */
+  pushDir: path.join(dir("DATA_DIR", "data"), "push"),
+  /**
+   * Contact address push services see (mailto: or https:). Apple's rejects some made-up ones,
+   * so set your own if iPhone notifications fail.
+   */
+  pushSubject: process.env.PUSH_SUBJECT || "mailto:homeserver@example.com",
+
   /** Built web UI. Missing in development, where Vite serves the UI instead. */
   webDist: dir("WEB_DIST", "apps/web/dist"),
 } as const;
