@@ -1,4 +1,6 @@
 import type { SettingsState } from "../hooks";
+import type { StorageStatus } from "@homeserver/shared";
+import { formatBytes } from "../format";
 import { TimelapsePanel } from "./TimelapsePanel";
 
 interface Props {
@@ -12,6 +14,7 @@ export function SettingsPanel({ settings, autoStream, onAutoStreamChange }: Prop
     <section className="card settings">
       <h2 className="settings__title">Settings</h2>
       <TimelapsePanel settings={settings} />
+      {settings.data && <StoragePanel storage={settings.data.storage} />}
       <div className="panel">
         <div className="panel__text">
           <h3>Live view</h3>
@@ -29,5 +32,33 @@ export function SettingsPanel({ settings, autoStream, onAutoStreamChange }: Prop
         </label>
       </div>
     </section>
+  );
+}
+
+function StoragePanel({ storage }: { storage: StorageStatus }) {
+  const { photos, bytes, freeBytes, full, retentionDays, maxBytes, minFreeBytes } = storage;
+  const usage = [
+    photos === null ? "Counting photos…" : `${photos.toLocaleString()} photo${photos === 1 ? "" : "s"}`,
+    bytes !== null && formatBytes(bytes),
+    freeBytes !== null && `${formatBytes(freeBytes)} free`,
+  ].filter(Boolean);
+  const rules = [
+    retentionDays > 0 ? `Photos are kept for ${retentionDays} day${retentionDays === 1 ? "" : "s"}` : "Photos are kept until deleted",
+    maxBytes > 0 && `the oldest are deleted past ${formatBytes(maxBytes)}`,
+  ].filter(Boolean);
+  return (
+    <div className="panel">
+      <div className="panel__text">
+        <h3>Storage</h3>
+        <p className="panel__status">{usage.join(" · ")}</p>
+        {full ? (
+          <p className="panel__status panel__status--paused" role="alert">
+            Disk almost full: new photos aren't being saved until more than {formatBytes(minFreeBytes)} is free.
+          </p>
+        ) : (
+          <p className="panel__status">{rules.join("; ")}. Set in .env on the server.</p>
+        )}
+      </div>
+    </div>
   );
 }

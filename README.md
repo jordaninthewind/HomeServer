@@ -25,7 +25,7 @@ and timelapse need.
 
 ## Setup
 
-Requires Node 20.12+ and pnpm (`corepack enable` sets up the pinned pnpm version). Each machine gets its
+Requires Node 22.13+ (pnpm 11 needs it) and pnpm (`corepack enable` sets up the pinned pnpm version). Each machine gets its
 own checkout and its own `.env`:
 
 ```sh
@@ -56,6 +56,14 @@ reached from the LAN or the internet, only from your tailnet. At boot it waits f
 1. Install Tailscale and log in to the same tailnet. Check you can reach the Pi: `curl http://<pi-name>:5100/status`.
 2. Set `CAMERA_URL=http://<pi-name>:5100` in `.env` (the Pi's MagicDNS name, or its `tailscale ip -4`).
 3. `pnpm install && pnpm build && pnpm start`, then point ngrok at `PORT` (default 5000): `ngrok http 5000`.
+4. On Linux, run it as a service so it comes back after a crash or reboot (edit `User`/`WorkingDirectory`
+   in the unit first):
+   ```sh
+   sudo cp apps/server/deploy/homeserver.service /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now homeserver
+   journalctl -u homeserver -f
+   ```
+   ngrok can run as a service too: `ngrok service install --config <path to ngrok.yml>`.
 
 ## Commands
 
@@ -111,6 +119,14 @@ The timelapse interval can be changed from the UI. The value is saved to
 `data/settings.json` (see `DATA_DIR`) and survives restarts; `TIMELAPSE_INTERVAL` in
 `.env` is only the default used until it's changed there.
 
+## Storage
+
+Snapshots are deleted after `SNAPSHOT_RETENTION_DAYS` (default 7). To also cap their total size, set
+`SNAPSHOT_MAX_MB`: the oldest are deleted while they take more. Both are applied hourly, so the folder
+can briefly go over the cap. If the disk has less than `SNAPSHOT_MIN_FREE_MB` free (default 500),
+nothing is deleted to make room: the timelapse skips its photos and the Snapshot button reports why,
+until space is freed. Settings → Storage shows the current use.
+
 ## Parking spot detector
 
 Watches one area of the frame and reports which saved reference it looks most like, e.g. "Our car",
@@ -123,8 +139,9 @@ Watches one area of the frame and reports which saved reference it looks most li
    below it; otherwise the spot shows "Not recognized".
 
 The area is checked every 2 seconds, and the state changes after 3 matching checks in a row.
-Frames must be missing for about 15 seconds before it shows as offline, so a short dropout doesn't reset it. Setup and
-reference frames are saved in `data/detector/`. Moving the area re-measures every reference from its
+Frames must be missing for about 15 seconds before it shows as offline, so a short dropout doesn't reset it. Setup,
+reference frames and recent changes are saved in `data/detector/`, so a restart keeps them.
+Moving the area re-measures every reference from its
 saved frame, so references don't need to be redone.
 
 ## Adding a sensor

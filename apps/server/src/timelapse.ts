@@ -1,23 +1,21 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { TimelapseStatus } from "@homeserver/shared";
 import type { RemoteCamera } from "./camera.js";
-import { pruneSnapshots, saveSnapshot } from "./snapshots.js";
-
-const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+import { saveSnapshot } from "./snapshots.js";
+import type { SnapshotStorage } from "./storage.js";
 
 export interface TimelapseOptions {
   camera: RemoteCamera;
   dir: string;
   intervalSeconds: number;
-  retentionDays: number;
+  storage: SnapshotStorage;
   log: FastifyBaseLogger;
 }
 
-/** Saves a frame every `intervalSeconds` (changeable while running) and prunes old snapshots hourly. */
+/** Saves a frame every `intervalSeconds` (changeable while running). */
 export class Timelapse {
   private intervalSeconds: number;
   private captureTimer: NodeJS.Timeout | undefined;
-  private pruneTimer: NodeJS.Timeout | undefined;
   private nextCaptureAt: number | null = null;
   private lastCaptureAt: number | null = null;
   private capturing = false;
@@ -28,15 +26,10 @@ export class Timelapse {
 
   start(): void {
     this.schedule();
-    if (this.opts.retentionDays > 0) {
-      void this.prune();
-      this.pruneTimer = setInterval(() => void this.prune(), PRUNE_INTERVAL_MS);
-    }
   }
 
   stop(): void {
     clearTimeout(this.captureTimer);
-    clearInterval(this.pruneTimer);
     this.nextCaptureAt = null;
   }
 
@@ -75,29 +68,22 @@ export class Timelapse {
   private async capture(): Promise<void> {
     if (this.capturing) return; // previous capture still waiting on the camera
     this.capturing = true;
-    const { camera, dir, log } = this.opts;
+    const { camera, dir, log, storage } = this.opts;
     try {
+      if (await storage.checkSpace()) return; // storage logs when this starts and stops
       const frame = await camera.snapshot(5_000);
       if (!frame) {
         log.warn("timelapse: snapshot returned no frame");
         return;
       }
       const snapshot = await saveSnapshot(frame, dir, "timelapse");
+      storage.noteSaved(frame.length);
       this.lastCaptureAt = Date.now();
       log.info(`timelapse: saved ${snapshot.name}`);
     } catch (err) {
       log.error({ err }, "timelapse: error saving snapshot");
     } finally {
       this.capturing = false;
-    }
-  }
-
-  private async prune(): Promise<void> {
-    try {
-      const n = await pruneSnapshots(this.opts.dir, this.opts.retentionDays);
-      if (n) this.opts.log.info(`timelapse: pruned ${n} old snapshots`);
-    } catch (err) {
-      this.opts.log.error({ err }, "timelapse: error pruning snapshots");
     }
   }
 }

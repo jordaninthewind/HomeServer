@@ -1,0 +1,24 @@
+# systemd unit for the server (apps/server), for a Linux server machine. Install with:
+#   sudo cp apps/server/deploy/homeserver.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now homeserver
+# First edit User and WorkingDirectory to match your user and checkout. systemd's PATH doesn't
+# include version managers such as mise or nvm: if node comes from one, put its full path in
+# ExecStart (`which node` prints it).
+[Unit]
+Description=HomeServer (detector, timelapse, photos and web UI)
+# The camera is reached over Tailscale; the server retries until it is, so this is only ordering.
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/HomeServer/apps/server
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/env node dist/index.js
+Restart=always
+RestartSec=5
+# Live streams are closed on shutdown; don't wait long for anything else.
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

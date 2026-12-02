@@ -136,3 +136,47 @@ test("a valid setup file is loaded without a backup", async (t) => {
   assert.equal(open(dir).detector.response().references.length, 2);
   assert.ok(!readdirSync(dir).some((f) => f.endsWith(".bad")));
 });
+
+test("the state, its start time and the history survive a restart", async (t) => {
+  const { camera, detector, dir } = await configured(t);
+  camera.latestFrame = red;
+  for (let i = 0; i < 3; i++) await detector.check();
+  await detector.flush();
+  const before = structuredClone(detector.response());
+  assert.equal(before.status.label, "Theirs");
+  assert.equal(before.history.length, 2);
+
+  const restarted = open(dir);
+  restarted.camera.latestFrame = red;
+  assert.equal(restarted.detector.response().status.since, before.status.since);
+  // The camera isn't sending yet at startup: keep the state rather than go offline.
+  restarted.camera.live = false;
+  await restarted.detector.check();
+  restarted.camera.live = true;
+  await restarted.detector.check();
+  const after = restarted.detector.response();
+  assert.equal(after.status.label, "Theirs");
+  assert.equal(after.status.since, before.status.since);
+  assert.deepEqual(after.history, before.history);
+});
+
+test("a change while the server was down is picked up at once", async (t) => {
+  const { detector, dir } = await configured(t);
+  await detector.flush();
+  const restarted = open(dir);
+  restarted.camera.latestFrame = red;
+  await restarted.detector.check();
+  const { status, history } = restarted.detector.response();
+  assert.equal(status.label, "Theirs");
+  assert.equal(history[0]?.label, "Theirs");
+});
+
+for (const content of ["{", "null", '{"history": [null, {"kind": "nope"}], "status": {"kind": 5}}']) {
+  test(`a bad history file is ignored: ${JSON.stringify(content)}`, async (t) => {
+    const dir = tempDir(t);
+    writeFileSync(path.join(dir, "history.json"), content);
+    const { detector } = open(dir);
+    assert.deepEqual(detector.response().history, []);
+    assert.equal(detector.response().status.kind, "unconfigured");
+  });
+}

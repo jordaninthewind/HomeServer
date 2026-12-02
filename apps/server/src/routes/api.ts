@@ -12,6 +12,7 @@ import type {
 import type { RemoteCamera } from "../camera.js";
 import { INTERVAL_LIMITS, validateInterval, type SettingsStore } from "../settings.js";
 import { deleteSnapshot, isSnapshotName, listSnapshots, saveSnapshot } from "../snapshots.js";
+import type { SnapshotStorage } from "../storage.js";
 import type { Thumbnails } from "../thumbnails.js";
 import type { Timelapse } from "../timelapse.js";
 
@@ -20,6 +21,7 @@ export interface ApiOptions {
   timelapse: Timelapse;
   settings: SettingsStore;
   thumbnails: Thumbnails;
+  storage: SnapshotStorage;
   snapshotDir: string;
   /** The Pi capture service, which owns the sensors. */
   infraUrl: string;
@@ -27,7 +29,7 @@ export interface ApiOptions {
 
 const MAX_BULK_DELETE = 500;
 
-export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, thumbnails, snapshotDir, infraUrl }) => {
+export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, thumbnails, storage, snapshotDir, infraUrl }) => {
   app.get("/health", async (): Promise<HealthResponse> => ({
     status: "ok",
     timestamp: new Date().toISOString(),
@@ -41,9 +43,13 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
     settings: settings.get(),
     timelapse: timelapse.status(),
     limits: INTERVAL_LIMITS,
+    storage: storage.status(),
   });
 
-  app.get("/settings", async () => settingsResponse());
+  app.get("/settings", async () => {
+    await storage.refreshFree();
+    return settingsResponse();
+  });
 
   app.patch<{ Body: Partial<Settings> }>(
     "/settings",
@@ -98,11 +104,15 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
 
   /** Save the current frame as a snapshot. */
   app.post("/snapshots", async (_req, reply) => {
+    const full = await storage.checkSpace();
+    if (full) return reply.code(507).send({ error: `Not saved: ${full}` } satisfies ApiError);
     const frame = await camera.snapshot(3_000);
     if (!frame) {
       return reply.code(503).send({ error: "camera has no frame right now" } satisfies ApiError);
     }
-    return reply.code(201).send(await saveSnapshot(frame, snapshotDir, "manual"));
+    const snapshot = await saveSnapshot(frame, snapshotDir, "manual");
+    storage.noteSaved(frame.length);
+    return reply.code(201).send(snapshot);
   });
 
   app.delete<{ Params: { name: string } }>("/snapshots/:name", async (req, reply) => {
@@ -112,6 +122,7 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
       return reply.code(404).send({ error: `snapshot '${name}' not found` } satisfies ApiError);
     }
     await thumbnails.remove(name);
+    storage.rescanSoon();
     req.log.info(`snapshots: deleted ${name}`);
     return reply.code(204).send();
   });
@@ -142,6 +153,7 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
         (await deleteSnapshot(snapshotDir, name) ? result.deleted : result.missing).push(name);
         await thumbnails.remove(name);
       }
+      storage.rescanSoon();
       req.log.info(`snapshots: deleted ${result.deleted.length} (${result.missing.length} already gone)`);
       return result;
     },
