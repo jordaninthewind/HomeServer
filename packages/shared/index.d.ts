@@ -158,6 +158,48 @@ export interface UpdateDetectorRequest {
   threshold?: number;
 }
 
+// --- Notifications: Web Push to the browsers that turned them on ---
+
+/**
+ * What a device wants to hear about. "spot": the spot changed to a saved reference (e.g. "Our car" arrived,
+ * or it's "Empty"). "unknown": something that matches no reference. "offline": the camera stopped, or came back.
+ */
+export type NotificationEvent = "spot" | "unknown" | "offline";
+
+export interface PushConfig {
+  /** VAPID public key, for PushManager.subscribe({ applicationServerKey }). */
+  publicKey: string;
+}
+
+/** A browser's push subscription, as PushSubscription.toJSON() gives it. */
+export interface PushSubscriptionData {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: { p256dh: string; auth: string };
+}
+
+export interface SaveDeviceRequest {
+  subscription: PushSubscriptionData;
+  events: NotificationEvent[];
+}
+
+export interface PushDevice {
+  /** SHA-256 of the subscription endpoint, in hex. */
+  id: string;
+  events: NotificationEvent[];
+  createdAt: string;
+}
+
+/** What the service worker receives in each push. */
+export interface PushMessage {
+  title: string;
+  body: string;
+  /** Notifications with the same tag replace each other. */
+  tag: string;
+  /** Opened when the notification is tapped. */
+  url: string;
+}
+
 export type SensorReadings = Record<string, unknown>;
 
 export interface ApiError {

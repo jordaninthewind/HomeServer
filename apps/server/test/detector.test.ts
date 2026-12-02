@@ -180,3 +180,17 @@ for (const content of ["{", "null", '{"history": [null, {"kind": "nope"}], "stat
     assert.equal(detector.response().status.kind, "unconfigured");
   });
 }
+
+test("changes are announced, marked by whether the setup caused them", async (t) => {
+  const dir = tempDir(t);
+  const { camera, detector } = open(dir);
+  const events: string[] = [];
+  detector.on("change", (s, cause) => events.push(`${cause}:${s.kind}:${s.label ?? ""}`));
+  await detector.setRegion(REGION);
+  await detector.addReference("Ours", blue); // matches at once: caused by the setup
+  await detector.addReference("Theirs", red);
+  camera.latestFrame = red;
+  for (let i = 0; i < 3; i++) await detector.check(); // seen happening
+  await detector.setThreshold(1); // still red, so still "Theirs"
+  assert.deepEqual(events, ["config:match:Ours", "observed:match:Theirs"]);
+});

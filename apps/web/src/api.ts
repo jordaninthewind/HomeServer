@@ -7,6 +7,10 @@ import type {
   DeleteSnapshotsRequest,
   DeleteSnapshotsResponse,
   HealthResponse,
+  NotificationEvent,
+  PushConfig,
+  PushDevice,
+  PushSubscriptionData,
   Settings,
   SettingsResponse,
   Snapshot,
@@ -44,6 +48,13 @@ export const api = {
   takeSnapshot: () => request<Snapshot>("/api/snapshots", { method: "POST" }),
   deleteSnapshots: (names: string[]) =>
     request<DeleteSnapshotsResponse>("/api/snapshots/delete", json("POST", { names } satisfies DeleteSnapshotsRequest)),
+
+  pushConfig: () => request<PushConfig>("/api/push"),
+  pushDevice: (id: string) => request<PushDevice>(`/api/push/devices/${id}`),
+  savePushDevice: (id: string, subscription: PushSubscriptionData, events: NotificationEvent[]) =>
+    request<PushDevice>(`/api/push/devices/${id}`, json("PUT", { subscription, events })),
+  deletePushDevice: (id: string) => request<void>(`/api/push/devices/${id}`, { method: "DELETE" }),
+  testPushDevice: (id: string) => request<void>(`/api/push/devices/${id}/test`, { method: "POST" }),
 
   detector: () => request<DetectorResponse>("/api/detector"),
   updateDetector: (patch: UpdateDetectorRequest) => request<DetectorResponse>("/api/detector", json("PATCH", patch)),

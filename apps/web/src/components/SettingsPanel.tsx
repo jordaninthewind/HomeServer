@@ -1,6 +1,7 @@
 import type { SettingsState } from "../hooks";
 import type { StorageStatus } from "@homeserver/shared";
 import { formatBytes } from "../format";
+import { NotificationsPanel } from "./NotificationsPanel";
 import { TimelapsePanel } from "./TimelapsePanel";
 
 interface Props {
@@ -14,6 +15,7 @@ export function SettingsPanel({ settings, autoStream, onAutoStreamChange }: Prop
     <section className="card settings">
       <h2 className="settings__title">Settings</h2>
       <TimelapsePanel settings={settings} />
+      <NotificationsPanel />
       {settings.data && <StoragePanel storage={settings.data.storage} />}
       <div className="panel">
         <div className="panel__text">
