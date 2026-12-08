@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createMjpegParser, MAX_FRAME_BYTES } from "@homeserver/mjpeg";
 import type { CameraStatus } from "@homeserver/shared";
+import { captureCommand, findUsbCamera, type CameraFormat, type CameraSource } from "./capture.js";
 import type { Logger } from "./log.js";
 
 const RESTART_DELAY_MAX_MS = 30_000;
@@ -10,27 +12,33 @@ const RESTART_DELAY_MAX_MS = 30_000;
 const HEALTHY_RUN_MS = 60_000;
 /** The camera counts as live if a frame arrived this recently. */
 const LIVE_WINDOW_MS = 3_000;
-/** Restart rpicam-vid if it's running but delivers no frames for this long. */
+/** Restart the capture process if it's running but delivers no frames for this long. */
 const STALL_MS = 10_000;
-/** How long a stalled rpicam-vid gets to exit after SIGTERM before SIGKILL. */
+/** How long a stalled capture process gets to exit after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 2_000;
 const MOCK_IMAGE = new URL("../assets/test-pattern.jpg", import.meta.url);
 
 export interface CameraOptions {
+  source: CameraSource;
+  /** USB only: the V4L2 device, or null to find the first USB camera. */
+  device: string | null;
+  format: CameraFormat;
   width: number;
   height: number;
   fps: number;
   mock: boolean;
   log: Logger;
-  /** Overrides for tests. */
+  /** Overrides for tests: the program run in place of ffmpeg/rpicam-vid, and the USB device lookup. */
   command?: string;
+  findDevice?: () => string | null;
   stallMs?: number;
   killGraceMs?: number;
 }
 
 /**
- * Runs rpicam-vid, parses MJPEG frames from its stdout, and restarts it with
- * backoff whenever it exits or stops delivering frames. Emits "frame" with each JPEG.
+ * Runs the capture process (ffmpeg for a USB camera, rpicam-vid for a Pi camera module), parses MJPEG
+ * frames from its stdout, and restarts it with backoff whenever it exits or stops delivering frames.
+ * Emits "frame" with each JPEG.
  */
 export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   private proc: ChildProcess | undefined;
@@ -113,34 +121,32 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   }
 
   private spawnProcess(): void {
-    const {
-      width, height, fps, log,
-      command = "rpicam-vid", stallMs = STALL_MS, killGraceMs = KILL_GRACE_MS,
-    } = this.opts;
+    const { log, stallMs = STALL_MS, killGraceMs = KILL_GRACE_MS, findDevice = findUsbCamera } = this.opts;
     const startedAt = Date.now();
     const stderrTail: string[] = [];
     let finished = false;
     let stalled = false;
 
-    const proc = spawn(
-      command,
-      [
-        "--nopreview",
-        "--timeout", "0",
-        "--codec", "mjpeg",
-        "--width", String(width),
-        "--height", String(height),
-        "--framerate", String(fps),
-        "--output", "-",
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
+    // Look for the USB camera each time, so one plugged in (or back in) later is picked up.
+    const device = this.opts.source === "usb" ? (this.opts.device ?? findDevice()) : "";
+    if (device === null) {
+      this.lastError = "no USB camera found (nothing in /dev/v4l/by-id); plug one in or set CAMERA_DEVICE";
+      log.error(`camera: ${this.lastError}`);
+      this.scheduleRestart(startedAt);
+      return;
+    }
+    const capture = captureCommand(this.opts, device);
+    const command = this.opts.command ?? capture.command;
+    const name = path.basename(capture.command);
+    if (this.restarts === 0) log.info(`camera: ${name} ${capture.args.join(" ")}`);
+
+    const proc = spawn(command, capture.args, { stdio: ["ignore", "pipe", "pipe"] });
     this.proc = proc;
 
-    // rpicam-vid can hang without exiting; killing it triggers the normal restart below.
+    // The capture process can hang without exiting; killing it triggers the normal restart below.
     const stallTimer = setTimeout(() => {
       stalled = true;
-      log.warn(`camera: no frames for ${stallMs / 1000}s; killing rpicam-vid`);
+      log.warn(`camera: no frames for ${stallMs / 1000}s; killing ${name}`);
       proc.kill("SIGTERM");
       this.killTimer = setTimeout(() => proc.kill("SIGKILL"), killGraceMs);
     }, stallMs);
@@ -163,7 +169,7 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
       }
     });
 
-    // A failed spawn (e.g. rpicam-vid not installed) emits "error" and may or may not
+    // A failed spawn (e.g. ffmpeg not installed) emits "error" and may or may not
     // also emit "close"; handle whichever comes first, once.
     const finish = (reason: string) => {
       if (finished) return;
@@ -171,8 +177,10 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
       clearTimeout(stallTimer);
       clearTimeout(this.killTimer);
       if (this.stopping) return;
-      this.lastError = stalled ? `rpicam-vid sent no frames for ${stallMs / 1000}s` : (stderrTail.at(-1) ?? reason);
-      log.error(`camera: rpicam-vid ${reason}; last output:\n${stderrTail.join("\n") || "(none)"}`);
+      this.lastError = stalled
+        ? `${name} sent no frames for ${stallMs / 1000}s`
+        : explain(stderrTail.at(-1) ?? reason, this.opts.format, device);
+      log.error(`camera: ${name} ${reason}; last output:\n${stderrTail.join("\n") || "(none)"}`);
       this.scheduleRestart(startedAt);
     };
     proc.on("error", (err) => finish(`failed: ${err.message}`));
@@ -182,7 +190,7 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   private scheduleRestart(startedAt: number): void {
     if (Date.now() - startedAt > HEALTHY_RUN_MS) this.restartDelayMs = 1_000;
     const delay = this.restartDelayMs;
-    this.opts.log.info(`camera: restarting rpicam-vid in ${delay / 1000}s`);
+    this.opts.log.info(`camera: restarting capture in ${delay / 1000}s`);
     this.restartTimer = setTimeout(() => {
       this.restarts++;
       this.spawnProcess();
@@ -193,7 +201,19 @@ export class Camera extends EventEmitter<{ frame: [Buffer] }> {
   private startMock(): void {
     const image = readFileSync(MOCK_IMAGE);
     const fps = Math.min(this.opts.fps, 10);
-    this.opts.log.warn("camera: CAMERA_MOCK is on; serving a test image instead of rpicam-vid");
+    this.opts.log.warn("camera: CAMERA_MOCK is on; serving a test image instead of the camera");
     this.mockTimer = setInterval(() => this.onFrame(image), 1000 / fps);
   }
+}
+
+/** Add a hint to the common USB failures, since ffmpeg's own messages don't say what to change. */
+export function explain(message: string, format: CameraFormat, device: string): string {
+  if (/ENOENT/.test(message) && /ffmpeg/.test(message)) return `${message} (install it: sudo apt install ffmpeg)`;
+  if (/Permission denied/i.test(message)) return `${message} (add the service's user to the "video" group)`;
+  if (/No such file or directory/i.test(message) && device) return `${message} (is the camera plugged in? Check CAMERA_DEVICE)`;
+  if (/Device or resource busy/i.test(message)) return `${message} (another program is using the camera)`;
+  if (/proper format|Invalid argument|not supported/i.test(message) && format === "mjpeg") {
+    return `${message} (the camera may not offer MJPEG at this size and rate: see v4l2-ctl --list-formats-ext, or try CAMERA_FORMAT=raw)`;
+  }
+  return message;
 }

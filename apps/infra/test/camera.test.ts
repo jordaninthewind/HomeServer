@@ -14,7 +14,7 @@ function fakeCamera(t: TestContext, script: string): Camera {
   const command = path.join(dir, "fake-rpicam-vid.cjs");
   writeFileSync(command, `#!${process.execPath}\n${script}`);
   chmodSync(command, 0o755);
-  const camera = new Camera({ width: 1, height: 1, fps: 1, mock: false, log, command, stallMs: 1_000, killGraceMs: 200 });
+  const camera = new Camera({ source: "usb", device: "/dev/video-test", format: "mjpeg", width: 1, height: 1, fps: 1, mock: false, log, command, stallMs: 1_000, killGraceMs: 200 });
   t.after(() => {
     camera.stop();
     rmSync(dir, { recursive: true });

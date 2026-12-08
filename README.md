@@ -1,18 +1,18 @@
 # HomeServer
 
-A Raspberry Pi camera with a live MJPEG stream, a timelapse, a parking-spot detector and a web UI.
+A Raspberry Pi with a USB camera: a live MJPEG stream, a timelapse, a parking-spot detector and a web UI.
 
 The Pi only does capture. Everything else runs on a second machine that reaches the Pi over
 [Tailscale](https://tailscale.com):
 
 ```
         Pi (apps/infra)                                   Server machine (apps/server + apps/web)
- rpicam-vid → camera capture ──── Tailscale (tailnet only) ────→ detector, timelapse, photos, UI
+ USB camera → ffmpeg capture ──── Tailscale (tailnet only) ────→ detector, timelapse, photos, UI
  sensors                          http://<pi>:5100               served on PORT (point ngrok here)
 ```
 
 ```
-apps/infra       Runs on the Pi: rpicam-vid capture and sensors, served on the Tailscale address only
+apps/infra       Runs on the Pi: camera capture (ffmpeg) and sensors, served on the Tailscale address only
 apps/server      Fastify + TypeScript: reads the Pi's camera, detector, timelapse, API, serves the UI
 apps/web         Vite + React + TypeScript UI
 packages/mjpeg   MJPEG parsing and streaming, used by infra and server
@@ -36,12 +36,14 @@ cp .env.example .env   # then adjust: the Pi reads the "Pi" section, the server 
 
 1. Install Tailscale and log in: `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up --ssh`
    (`--ssh` lets you manage the Pi with `ssh pi@<pi-name>` from any tailnet device; it isn't needed for the stream).
-2. Install and build only the capture service. This skips the server's and UI's dependencies, such as `sharp` and Vite:
+2. Install ffmpeg, which reads the USB camera: `sudo apt install ffmpeg v4l-utils`. Plug the camera in and
+   check it's seen: `v4l2-ctl --list-devices`. See [Camera](#camera) for choosing its resolution.
+3. Install and build only the capture service. This skips the server's and UI's dependencies, such as `sharp` and Vite:
    ```sh
    pnpm install --filter @homeserver/infra...
    pnpm build:infra
    ```
-3. Run it as a service (edit `User`/`WorkingDirectory` in the unit first if needed):
+4. Run it as a service (edit `User`/`WorkingDirectory` in the unit first if needed):
    ```sh
    sudo cp apps/infra/deploy/homeserver-infra.service /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl enable --now homeserver-infra
@@ -81,7 +83,7 @@ reached from the LAN or the internet, only from your tailnet. At boot it waits f
 
 `pnpm dev` runs all three on one machine. In development the capture service listens on `127.0.0.1`
 and the server's `CAMERA_URL` defaults to `http://127.0.0.1:5100`. Set `CAMERA_MOCK=true` to stream a
-test image instead of running `rpicam-vid`. On macOS, port 5000 is taken by AirPlay Receiver, so also
+test image instead of using a camera. On macOS, port 5000 is taken by AirPlay Receiver, so also
 set `PORT` to something else, e.g. `5050`.
 
 ## Endpoints
@@ -146,6 +148,25 @@ Frames must be missing for about 15 seconds before it shows as offline, so a sho
 reference frames and recent changes are saved in `data/detector/`, so a restart keeps them.
 Moving the area re-measures every reference from its
 saved frame, so references don't need to be redone.
+
+## Camera
+
+The Pi captures from a USB camera with ffmpeg (`CAMERA_SOURCE=usb`, the default). Most webcams send
+MJPEG, which is passed straight through, so capture uses almost no CPU.
+
+- **Which camera:** the first one in `/dev/v4l/by-id/`, looked up each time capture starts, so it can be
+  plugged in after boot or replugged. To pick one, set `CAMERA_DEVICE` to its path there (more stable
+  than `/dev/video0`, whose number can change).
+- **Resolution and frame rate:** `CAMERA_WIDTH`, `CAMERA_HEIGHT` and `CAMERA_FPS` must be a mode the
+  camera offers as MJPEG. List them with `v4l2-ctl -d /dev/video0 --list-formats-ext` (look under
+  `'MJPG'`). 1280x720 at 30 fps suits most webcams.
+- **A camera without MJPEG** (only `'YUYV'` in that list): set `CAMERA_FORMAT=raw` and ffmpeg encodes
+  the frames. That costs CPU, so keep the resolution or frame rate modest on a Pi.
+- **A Raspberry Pi camera module** still works: set `CAMERA_SOURCE=rpicam` to use `rpicam-vid`.
+
+If the camera doesn't come up, `curl http://<pi-name>:5100/status` shows the last error, with a hint for
+the common ones (ffmpeg missing, camera unplugged or busy, no permission, unsupported mode).
+The service's user must be in the `video` group (`pi` is by default).
 
 ## Notifications
 
