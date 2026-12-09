@@ -1,10 +1,8 @@
-import { EventEmitter } from "node:events";
-import type { FastifyBaseLogger } from "fastify";
 import { createMjpegParser, MAX_FRAME_BYTES } from "@homeserver/mjpeg";
 import type { CameraStatus } from "@homeserver/shared";
+import { FrameSource } from "./base.js";
+import type { Logger } from "./types.js";
 
-/** The camera counts as live if a frame arrived this recently. */
-const LIVE_WINDOW_MS = 3_000;
 /** How often to fetch a single frame while nobody is watching the live stream. */
 const POLL_MS = 1_000;
 /** How often to refresh the Pi's camera status (resolution, restarts, errors). */
@@ -17,26 +15,25 @@ const STREAM_STALE_MS = 2_000;
 const REQUEST_TIMEOUT_MS = 4_000;
 
 export interface RemoteCameraOptions {
-  /** Base URL of the Pi capture service (apps/infra), e.g. http://homepi:5100. */
+  /** Base URL of the capture service (apps/infra), e.g. http://homepi:5100. */
   url: string;
-  log: FastifyBaseLogger;
+  log: Logger;
   /** Overrides STREAM_STALL_MS (for tests). */
   streamStallMs?: number;
 }
 
 /**
- * The Pi's camera, reached over Tailscale through the capture service in apps/infra.
+ * A camera on another machine (usually a Pi), reached over Tailscale through the capture service in apps/infra.
  *
  * To keep traffic from the Pi low, the full-rate MJPEG stream is only held open while at least
  * one viewer is `watch()`ing. The rest of the time a single frame is fetched every second, which
  * is all the detector, timelapse and snapshots need. Emits "frame" with each JPEG either way.
  */
-export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
+export class RemoteCamera extends FrameSource {
+  readonly source = "remote";
   private readonly url: string;
-  private readonly log: FastifyBaseLogger;
+  private readonly log: Logger;
   private readonly streamStallMs: number;
-  private latest: Buffer | undefined;
-  private latestAt = 0;
   private remote: CameraStatus | null = null;
   private reachError: string | null = null;
   private viewers = 0;
@@ -50,8 +47,6 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
     this.url = opts.url.replace(/\/+$/, "");
     this.log = opts.log;
     this.streamStallMs = opts.streamStallMs ?? STREAM_STALL_MS;
-    // One listener per stream viewer plus internal waiters; don't warn at 10.
-    this.setMaxListeners(0);
   }
 
   start(): void {
@@ -67,13 +62,10 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
     this.stream?.abort();
   }
 
-  /** The most recent frame, if any (may be stale). */
-  get latestFrame(): Buffer | undefined {
-    return this.latest;
-  }
-
   status(): CameraStatus {
     const base: CameraStatus = this.remote ?? {
+      source: null,
+      remote: true,
       live: false,
       mock: false,
       width: 1280,
@@ -85,15 +77,18 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
     };
     return {
       ...base,
+      // An older capture service doesn't say what camera it has.
+      source: base.source ?? null,
+      remote: true,
       // Live means frames are reaching *this* server, not just that the Pi has them.
-      live: this.latestAt > 0 && Date.now() - this.latestAt < LIVE_WINDOW_MS,
-      lastFrameAt: this.latestAt ? new Date(this.latestAt).toISOString() : base.lastFrameAt,
+      live: this.live,
+      lastFrameAt: this.lastFrameAt ?? base.lastFrameAt,
       lastError: this.reachError ?? base.lastError,
     };
   }
 
   /** Subscribe to every frame at full rate (opens the live stream from the Pi). Returns an unsubscribe function. */
-  watch(onFrame: (frame: Buffer) => void): () => void {
+  override watch(onFrame: (frame: Buffer) => void): () => void {
     this.on("frame", onFrame);
     if (++this.viewers === 1) this.openStream();
     let done = false;
@@ -106,36 +101,6 @@ export class RemoteCamera extends EventEmitter<{ frame: [Buffer] }> {
         this.stream = null;
       }
     };
-  }
-
-  /** Resolve with the next frame, or null if none arrives within `timeoutMs`. */
-  nextFrame(timeoutMs = 5_000): Promise<Buffer | null> {
-    return new Promise((resolve) => {
-      const onFrame = (frame: Buffer) => {
-        clearTimeout(timer);
-        resolve(frame);
-      };
-      const timer = setTimeout(() => {
-        this.off("frame", onFrame);
-        resolve(null);
-      }, timeoutMs);
-      this.once("frame", onFrame);
-    });
-  }
-
-  /**
-   * A recent frame (no older than `maxAgeMs`), waiting up to `timeoutMs` for one.
-   * Returns null rather than a stale frame from a dead camera.
-   */
-  async snapshot(timeoutMs = 2_000, maxAgeMs = 2_000): Promise<Buffer | null> {
-    if (this.latest && Date.now() - this.latestAt <= maxAgeMs) return this.latest;
-    return this.nextFrame(timeoutMs);
-  }
-
-  private onFrame(frame: Buffer): void {
-    this.latest = frame;
-    this.latestAt = Date.now();
-    this.emit("frame", frame);
   }
 
   private unreachable(err: unknown): void {

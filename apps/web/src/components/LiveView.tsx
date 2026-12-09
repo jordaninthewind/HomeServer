@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CameraStatus, Snapshot } from "@homeserver/shared";
+import type { CameraStatus, CaptureSource, Snapshot } from "@homeserver/shared";
 import { api, STREAM_URL } from "../api";
 import { useNow, usePageVisible } from "../hooks";
 import { formatTime } from "../format";
@@ -128,7 +128,7 @@ export function LiveView({ camera, streaming, onStreamingChange, onSnapshot }: P
         <div className="live__meta">
           {camera && (
             <>
-              {camera.width}×{camera.height} · {camera.fps} fps
+              {cameraName(camera)} · {camera.width}×{camera.height} · {camera.fps} fps
               {camera.restarts > 0 && ` · ${camera.restarts} restart${camera.restarts === 1 ? "" : "s"}`}
             </>
           )}
@@ -157,6 +157,14 @@ export function LiveView({ camera, streaming, onStreamingChange, onSnapshot }: P
       </div>
     </section>
   );
+}
+
+const SOURCE_NAMES: Record<CaptureSource, string> = { usb: "USB camera", rpicam: "Pi camera", mock: "Test image" };
+
+/** E.g. "USB camera", or "USB camera on the Pi" for one reached through the capture service. */
+function cameraName(camera: CameraStatus): string {
+  const name = camera.source ? SOURCE_NAMES[camera.source] : "Camera";
+  return camera.remote ? `${name} on the Pi` : name;
 }
 
 export function Icon({ path, size = 16 }: { path: string; size?: number }) {

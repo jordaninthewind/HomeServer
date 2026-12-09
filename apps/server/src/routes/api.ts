@@ -9,7 +9,7 @@ import type {
   SettingsResponse,
   SnapshotList,
 } from "@homeserver/shared";
-import type { RemoteCamera } from "../camera.js";
+import type { Camera } from "@homeserver/camera";
 import { INTERVAL_LIMITS, validateInterval, type SettingsStore } from "../settings.js";
 import { deleteSnapshot, isSnapshotName, listSnapshots, saveSnapshot } from "../snapshots.js";
 import type { SnapshotStorage } from "../storage.js";
@@ -17,8 +17,9 @@ import type { Thumbnails } from "../thumbnails.js";
 import type { Timelapse } from "../timelapse.js";
 
 export interface ApiOptions {
-  camera: RemoteCamera;
-  timelapse: Timelapse;
+  /** Null when the camera is turned off (CAMERA_ENABLED=false), and the timelapse with it. */
+  camera: Camera | null;
+  timelapse: Timelapse | null;
   settings: SettingsStore;
   thumbnails: Thumbnails;
   storage: SnapshotStorage;
@@ -28,20 +29,21 @@ export interface ApiOptions {
 }
 
 const MAX_BULK_DELETE = 500;
+export const CAMERA_OFF = "The camera is turned off on this server (CAMERA_ENABLED=false)";
 
 export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, timelapse, settings, thumbnails, storage, snapshotDir, infraUrl }) => {
   app.get("/health", async (): Promise<HealthResponse> => ({
     status: "ok",
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.round(process.uptime()),
-    camera: camera.status(),
+    camera: camera?.status() ?? null,
   }));
 
   // --- Settings ---
 
   const settingsResponse = (): SettingsResponse => ({
     settings: settings.get(),
-    timelapse: timelapse.status(),
+    timelapse: timelapse?.status() ?? null,
     limits: INTERVAL_LIMITS,
     storage: storage.status(),
   });
@@ -104,6 +106,7 @@ export const apiRoutes: FastifyPluginAsync<ApiOptions> = async (app, { camera, t
 
   /** Save the current frame as a snapshot. */
   app.post("/snapshots", async (_req, reply) => {
+    if (!camera) return reply.code(503).send({ error: CAMERA_OFF } satisfies ApiError);
     const full = await storage.checkSpace();
     if (full) return reply.code(507).send({ error: `Not saved: ${full}` } satisfies ApiError);
     const frame = await camera.snapshot(3_000);

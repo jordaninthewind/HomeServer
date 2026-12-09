@@ -11,6 +11,7 @@
     "test": "node --conditions=source --import tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "@homeserver/camera": "workspace:*",
     "@fastify/static": "^11.0.0",
     "@homeserver/mjpeg": "workspace:*",
     "dotenv": "^18.0.10",

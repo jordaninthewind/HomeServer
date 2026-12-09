@@ -12,6 +12,10 @@ export function StatusPill({ state }: { state: ServerState }) {
     tone = "down";
     label = "Server offline";
     title = state.error;
+  } else if (!state.health.camera) {
+    tone = "idle";
+    label = "No camera";
+    title = "The camera is turned off on the server (CAMERA_ENABLED=false)";
   } else if (state.health.camera.live) {
     tone = "live";
     label = state.health.camera.mock ? "Live (test image)" : "Live";

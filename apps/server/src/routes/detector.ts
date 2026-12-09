@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyPluginAsync } from "fastify";
 import type { AddReferenceRequest, ApiError, UpdateDetectorRequest } from "@homeserver/shared";
-import type { RemoteCamera } from "../camera.js";
+import type { Camera } from "@homeserver/camera";
 import {
   cleanLabel,
   DetectorError,
@@ -15,7 +15,7 @@ import {
 import { isSnapshotName } from "../snapshots.js";
 
 export interface DetectorRouteOptions {
-  camera: RemoteCamera;
+  camera: Camera;
   detector: SpotDetector;
   snapshotDir: string;
 }

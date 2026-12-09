@@ -1,19 +1,20 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import type { CameraFormat } from "./types.js";
 
-/** "usb": a USB webcam through V4L2 and ffmpeg. "rpicam": a Raspberry Pi camera module through rpicam-vid. */
-export type CameraSource = "usb" | "rpicam";
-/**
- * What a USB camera is asked to send. "mjpeg": JPEG frames, passed through as they are (almost no CPU;
- * nearly every webcam supports it). "raw": uncompressed frames that ffmpeg encodes, for cameras without MJPEG.
- */
-export type CameraFormat = "mjpeg" | "raw";
+/** Cameras captured by running a program on this machine. */
+export type CaptureSource = "usb" | "rpicam";
 
 export interface CaptureSettings {
-  source: CameraSource;
+  /** "usb": a USB webcam through V4L2 and ffmpeg. "rpicam": a Raspberry Pi camera module through rpicam-vid. */
+  source: CaptureSource;
   width: number;
   height: number;
   fps: number;
+  /**
+   * USB only. "mjpeg": the camera's JPEG frames, passed through as they are (almost no CPU; nearly every
+   * webcam supports it). "raw": uncompressed frames that ffmpeg encodes, for cameras without MJPEG.
+   */
   format: CameraFormat;
 }
 

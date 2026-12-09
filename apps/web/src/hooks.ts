@@ -88,8 +88,8 @@ export interface DetectorState {
   refresh: () => Promise<void>;
 }
 
-/** The parking-spot detector's state and setup, polled while the page is visible. */
-export function useDetector(intervalMs = 3_000): DetectorState {
+/** The parking-spot detector's state and setup, polled while the page is visible and `enabled`. */
+export function useDetector(enabled = true, intervalMs = 3_000): DetectorState {
   const visible = usePageVisible();
   const [data, setData] = useState<DetectorResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,11 +104,11 @@ export function useDetector(intervalMs = 3_000): DetectorState {
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !enabled) return;
     void refresh();
     const timer = setInterval(refresh, intervalMs);
     return () => clearInterval(timer);
-  }, [visible, intervalMs, refresh]);
+  }, [visible, enabled, intervalMs, refresh]);
 
   return { data, error, refresh };
 }

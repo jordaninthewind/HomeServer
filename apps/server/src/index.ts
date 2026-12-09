@@ -3,8 +3,8 @@ import fastifyStatic from "@fastify/static";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { ParkingAlerts } from "./alerts.js";
+import type { Camera } from "@homeserver/camera";
 import { config } from "./config.js";
-import { RemoteCamera } from "./camera.js";
 import { SpotDetector } from "./detector.js";
 import { apiRoutes } from "./routes/api.js";
 import { PushService } from "./push.js";
@@ -26,9 +26,18 @@ const app = Fastify({
   disableRequestLogging: config.production,
 });
 
-// The camera and sensors live on the Pi (apps/infra); this server reaches them over Tailscale.
-const camera = new RemoteCamera({ url: config.cameraUrl, log: app.log });
-camera.start();
+// The camera: one plugged into this machine (CAMERA_SOURCE=usb or rpicam), or one on a Pi served by
+// apps/infra and reached over Tailscale (remote, the default). With CAMERA_ENABLED=false the camera
+// package isn't even loaded, and everything that needs a camera is left out.
+let camera: Camera | null = null;
+if (config.cameraEnabled) {
+  const { createCamera, readCameraSettings } = await import("@homeserver/camera");
+  camera = createCamera(readCameraSettings(process.env, { defaultSource: "remote" }), app.log);
+  app.log.info(`camera: source ${camera.source}`);
+  camera.start();
+} else {
+  app.log.info("camera: turned off (CAMERA_ENABLED=false); live view, timelapse and parking are unavailable");
+}
 
 // .env provides the defaults; anything changed from the UI is saved and wins.
 const settings = new SettingsStore(
@@ -49,35 +58,47 @@ const storage = new SnapshotStorage({
 });
 storage.start();
 
-const timelapse = new Timelapse({
-  camera,
-  dir: config.snapshotDir,
-  intervalSeconds: settings.get().timelapseIntervalSeconds,
-  storage,
-  log: app.log,
-});
-timelapse.start();
-settings.on("change", (s) => timelapse.setInterval(s.timelapseIntervalSeconds));
-
-const detector = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
+let timelapse: Timelapse | null = null;
+if (camera) {
+  const t = new Timelapse({
+    camera,
+    dir: config.snapshotDir,
+    intervalSeconds: settings.get().timelapseIntervalSeconds,
+    storage,
+    log: app.log,
+  });
+  t.start();
+  settings.on("change", (s) => t.setInterval(s.timelapseIntervalSeconds));
+  timelapse = t;
+}
 
 // Parking notifications, by Web Push to each browser that turns them on.
 const push = new PushService({ dir: config.pushDir, subject: config.pushSubject, log: app.log });
 await push.init();
-const { status: restored, history } = detector.response();
-const lastSeen = history.find((c) => c.kind === "match" || c.kind === "unknown");
-const alerts = new ParkingAlerts({
-  initial: restored,
-  lastSeen: lastSeen && { kind: lastSeen.kind, label: lastSeen.label, since: lastSeen.at },
-  send: ({ message, events }) => void push.notify(message, events),
-});
-detector.on("change", (state, cause) => alerts.update(state, cause));
-detector.start();
 
-await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, thumbnails, storage, snapshotDir: config.snapshotDir, infraUrl: config.cameraUrl });
-await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
+let detector: SpotDetector | null = null;
+let alerts: ParkingAlerts | null = null;
+if (camera) {
+  const d = new SpotDetector({ camera, dir: config.detectorDir, log: app.log });
+  const { status: restored, history } = d.response();
+  const lastSeen = history.find((c) => c.kind === "match" || c.kind === "unknown");
+  const a = new ParkingAlerts({
+    initial: restored,
+    lastSeen: lastSeen && { kind: lastSeen.kind, label: lastSeen.label, since: lastSeen.at },
+    send: ({ message, events }) => void push.notify(message, events),
+  });
+  d.on("change", (state, cause) => a.update(state, cause));
+  d.start();
+  detector = d;
+  alerts = a;
+}
+
+await app.register(apiRoutes, { prefix: "/api", camera, timelapse, settings, thumbnails, storage, snapshotDir: config.snapshotDir, infraUrl: config.infraUrl });
 await app.register(pushRoutes, { prefix: "/api/push", push });
-await app.register(streamRoutes, { prefix: "/stream", camera });
+if (camera && detector) {
+  await app.register(detectorRoutes, { prefix: "/api/detector", camera, detector, snapshotDir: config.snapshotDir });
+  await app.register(streamRoutes, { prefix: "/stream", camera });
+}
 
 // Saved snapshots, at /snapshots/<name>.jpg
 await app.register(fastifyStatic, {
@@ -117,13 +138,13 @@ async function shutdown(signal: string) {
   if (shuttingDown) return;
   shuttingDown = true;
   app.log.info(`${signal} received, shutting down`);
-  timelapse.stop();
-  detector.stop();
-  alerts.stop();
-  await detector.flush();
+  timelapse?.stop();
+  detector?.stop();
+  alerts?.stop();
+  await detector?.flush();
   thumbnails.stop();
   storage.stop();
-  camera.stop();
+  camera?.stop();
   await app.close();
   process.exit(0);
 }

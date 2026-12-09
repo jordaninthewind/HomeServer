@@ -2,14 +2,14 @@
 // server over Tailscale. Everything else (detector, timelapse, photos, UI) runs in apps/server.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { writeMjpegStream } from "@homeserver/mjpeg";
-import { Camera } from "./camera.js";
+import { createCamera } from "@homeserver/camera";
 import { config } from "./config.js";
 import { createLogger } from "./log.js";
 import { closeSensors, getSensor, initSensors, readAll, readSensor } from "./sensors/index.js";
 import { resolveHost } from "./tailscale.js";
 
 const log = createLogger(config.logLevel);
-const camera = new Camera({ ...config.camera, log });
+const camera = createCamera(config.camera, log);
 camera.start();
 initSensors();
 
@@ -27,10 +27,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     log.debug(`stream: ${req.socket.remoteAddress} connected`);
     res.on("close", () => log.debug(`stream: ${req.socket.remoteAddress} disconnected`));
     // Only open with a live frame: the server counts every frame it receives as new.
-    return writeMjpegStream(res, camera.status().live ? camera.latestFrame : undefined, (send) => {
-      camera.on("frame", send);
-      return () => camera.off("frame", send);
-    });
+    return writeMjpegStream(res, camera.status().live ? camera.latestFrame : undefined, (send) => camera.watch(send));
   }
 
   // The newest frame. 503 while the camera is down, so a stale frame is never mistaken for live.

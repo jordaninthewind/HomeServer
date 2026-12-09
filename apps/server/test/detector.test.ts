@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import sharp from "sharp";
-import type { RemoteCamera } from "../src/camera.js";
+import type { Camera } from "@homeserver/camera";
 import { DetectorError, SpotDetector } from "../src/detector.js";
 import { log } from "./helpers.js";
 
@@ -22,7 +22,7 @@ function tempDir(t: TestContext): string {
 
 function open(dir: string, offlineGraceMs = 15_000) {
   const camera = { live: true, latestFrame: blue, status: () => ({ live: camera.live }) };
-  const detector = new SpotDetector({ camera: camera as unknown as RemoteCamera, dir, log, offlineGraceMs });
+  const detector = new SpotDetector({ camera: camera as unknown as Camera, dir, log, offlineGraceMs });
   return { camera, detector };
 }
 

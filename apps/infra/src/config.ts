@@ -1,7 +1,7 @@
 import { config as loadEnv } from "dotenv";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { CameraFormat, CameraSource } from "./capture.js";
+import { readCameraSettings } from "@homeserver/camera";
 
 // This file lives at apps/infra/{src,dist}/config.*, so the repo root is three levels up.
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -14,19 +14,6 @@ function int(name: string, fallback: number): number {
   const value = Number(raw);
   if (!Number.isFinite(value)) throw new Error(`${name} must be a number, got "${raw}"`);
   return value;
-}
-
-function bool(name: string, fallback: boolean): boolean {
-  const raw = process.env[name]?.toLowerCase();
-  if (raw === undefined || raw === "") return fallback;
-  return raw === "1" || raw === "true" || raw === "yes";
-}
-
-function oneOf<T extends string>(name: string, values: readonly T[], fallback: T): T {
-  const raw = process.env[name]?.toLowerCase();
-  if (raw === undefined || raw === "") return fallback;
-  if (!(values as readonly string[]).includes(raw)) throw new Error(`${name} must be one of ${values.join(", ")}, got "${raw}"`);
-  return raw as T;
 }
 
 const production = process.env.NODE_ENV === "production";
@@ -42,17 +29,9 @@ export const config = {
   port: int("INFRA_PORT", 5100),
   logLevel: process.env.LOG_LEVEL || (production ? "info" : "debug"),
 
-  camera: {
-    /** "usb" for a USB webcam (via ffmpeg), "rpicam" for a Pi camera module (via rpicam-vid). */
-    source: oneOf<CameraSource>("CAMERA_SOURCE", ["usb", "rpicam"], "usb"),
-    /** USB only: the V4L2 device. Empty finds the first USB camera, each time capture starts. */
-    device: process.env.CAMERA_DEVICE || null,
-    /** USB only: "mjpeg" (passed through, almost no CPU) or "raw" (for cameras without MJPEG; ffmpeg encodes). */
-    format: oneOf<CameraFormat>("CAMERA_FORMAT", ["mjpeg", "raw"], "mjpeg"),
-    width: int("CAMERA_WIDTH", 1280),
-    height: int("CAMERA_HEIGHT", 720),
-    fps: int("CAMERA_FPS", 30),
-    /** Serve a test image instead of using a camera (for development off the Pi). */
-    mock: bool("CAMERA_MOCK", false),
-  },
+  /**
+   * The camera this service captures from and serves (CAMERA_SOURCE: usb, rpicam or mock; see .env.example).
+   * "remote" isn't allowed here: this service is what a remote camera connects to.
+   */
+  camera: readCameraSettings(process.env, { defaultSource: "usb", allowed: ["usb", "rpicam", "mock"] }),
 } as const;

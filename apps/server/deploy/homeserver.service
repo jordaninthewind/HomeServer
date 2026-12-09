@@ -6,7 +6,8 @@
 # ExecStart (`which node` prints it).
 [Unit]
 Description=HomeServer (detector, timelapse, photos and web UI)
-# The camera is reached over Tailscale; the server retries until it is, so this is only ordering.
+# A camera on the Pi is reached over Tailscale; the server retries until it is, so this is only ordering.
+# With a camera plugged into this machine, User must be in the "video" group.
 After=network-online.target tailscaled.service
 Wants=network-online.target
 

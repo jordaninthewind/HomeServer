@@ -16,6 +16,14 @@ function int(name: string, fallback: number): number {
   return value;
 }
 
+function bool(name: string, fallback: boolean): boolean {
+  const raw = process.env[name]?.trim().toLowerCase();
+  if (raw === undefined || raw === "") return fallback;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  throw new Error(`${name} must be true or false, got "${raw}"`);
+}
+
 /** Expand a leading ~ and resolve relative paths against the repo root (not the cwd). */
 function dir(name: string, fallback: string): string {
   let value = process.env[name] || fallback;
@@ -32,10 +40,17 @@ export const config = {
   logLevel: process.env.LOG_LEVEL || (production ? "info" : "debug"),
 
   /**
-   * The Pi capture service (apps/infra), reached over Tailscale: its MagicDNS name or Tailscale IP,
-   * e.g. http://homepi:5100. Use http://127.0.0.1:5100 when running both on one machine.
+   * Whether this server uses a camera at all. Off, it doesn't load the camera code, and live view,
+   * timelapse and parking are unavailable; photos already taken and notifications settings remain.
+   * Which camera is set by CAMERA_SOURCE and friends, read by @homeserver/camera (see .env.example).
    */
-  cameraUrl: (process.env.CAMERA_URL || "http://127.0.0.1:5100").replace(/\/+$/, ""),
+  cameraEnabled: bool("CAMERA_ENABLED", true),
+
+  /**
+   * The Pi capture service (apps/infra), reached over Tailscale: its MagicDNS name or Tailscale IP,
+   * e.g. http://homepi:5100. Its camera is used with CAMERA_SOURCE=remote; its sensors always.
+   */
+  infraUrl: (process.env.CAMERA_URL || "http://127.0.0.1:5100").replace(/\/+$/, ""),
 
   snapshotDir: dir("SNAPSHOT_DIR", "snapshots"),
   /** Default seconds between timelapse frames (0 = paused). Changing it in the UI overrides this. */

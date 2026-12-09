@@ -3,32 +3,22 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { Camera } from "../src/camera.js";
+import { LocalCamera } from "../src/local.js";
+import { log, until } from "./helpers.js";
 
-const noop = () => {};
-const log = { debug: noop, info: noop, warn: noop, error: noop };
-
-/** A Camera running `script` (Node source) in place of rpicam-vid. */
-function fakeCamera(t: TestContext, script: string): Camera {
+/** A LocalCamera running `script` (Node source) in place of ffmpeg. */
+function fakeCamera(t: TestContext, script: string): LocalCamera {
   const dir = mkdtempSync(path.join(tmpdir(), "camera-"));
-  const command = path.join(dir, "fake-rpicam-vid.cjs");
+  const command = path.join(dir, "fake-ffmpeg.cjs");
   writeFileSync(command, `#!${process.execPath}\n${script}`);
   chmodSync(command, 0o755);
-  const camera = new Camera({ source: "usb", device: "/dev/video-test", format: "mjpeg", width: 1, height: 1, fps: 1, mock: false, log, command, stallMs: 1_000, killGraceMs: 200 });
+  const camera = new LocalCamera({ source: "usb", device: "/dev/video-test", format: "mjpeg", width: 1, height: 1, fps: 1, log, command, stallMs: 1_000, killGraceMs: 200 });
   t.after(() => {
     camera.stop();
     rmSync(dir, { recursive: true });
   });
   camera.start();
   return camera;
-}
-
-async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for: ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
 }
 
 const SEND = "const send = () => process.stdout.write(Buffer.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]));";
