@@ -202,6 +202,11 @@ Each phone or browser can get a notification when the parking spot changes (a sa
 "Our car" or "Empty"), when something unrecognized is in it, and when the camera goes offline or comes
 back. Turn them on in Settings → Notifications on each device, and use "Send a test" to check.
 
+> **TODO:** sending isn't built yet. Devices can turn notifications on and choose events, and are saved,
+> but nothing is delivered ("Send a test" says so) until the sender in `apps/server/src/push.ts` is
+> written (see `notImplemented` there). The `web-push` library that sent them was removed because it
+> broke the build.
+
 - They need HTTPS, so open the UI through the ngrok address, not the server's IP.
 - On iPhone and iPad (iOS 16.4+), first add HomeServer to the Home Screen (Share → Add to Home Screen)
   and open it from there; Safari tabs can't receive them.

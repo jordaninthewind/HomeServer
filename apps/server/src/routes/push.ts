@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import type { ApiError, PushConfig, PushDevice, SaveDeviceRequest } from "@homeserver/shared";
-import { deviceId, NOTIFICATION_EVENTS, PushError, validateSubscription, type PushService } from "../push.js";
+import { deviceId, NOTIFICATION_EVENTS, NotImplementedError, PushError, validateSubscription, type PushService } from "../push.js";
 
 export interface PushRouteOptions {
   push: PushService;
@@ -72,6 +72,10 @@ export const pushRoutes: FastifyPluginAsync<PushRouteOptions> = async (app, { pu
         return reply.code(404).send({ error: "this device isn't getting notifications" } satisfies ApiError);
       }
     } catch (err) {
+      // TODO(push): remove once sending is built.
+      if (err instanceof NotImplementedError) {
+        return reply.code(501).send({ error: "Sending notifications isn't built yet. This device is saved and will get them once it is." } satisfies ApiError);
+      }
       const status = (err as { statusCode?: number }).statusCode;
       const message = status === 404 || status === 410
         ? "the browser has dropped this subscription; turn notifications off and on again"

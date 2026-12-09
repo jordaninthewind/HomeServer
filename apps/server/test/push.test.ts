@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import Fastify from "fastify";
 import type { PushSubscriptionData } from "@homeserver/shared";
-import { deviceId, PushService, validateSubscription, type Sender } from "../src/push.js";
+import { deviceId, generateVapidKeys, PushService, validateSubscription, type Sender } from "../src/push.js";
 import { pushRoutes } from "../src/routes/push.js";
 import { log } from "./helpers.js";
 
@@ -110,4 +110,34 @@ test("routes: subscribe, read, test, unsubscribe", async (t) => {
 
   assert.equal((await app.inject({ method: "DELETE", url: `/api/push/devices/${id}` })).statusCode, 204);
   assert.equal((await app.inject({ method: "POST", url: `/api/push/devices/${id}/test` })).statusCode, 404);
+});
+
+test("VAPID keys are a P-256 pair in the form browsers expect", () => {
+  for (let i = 0; i < 20; i++) {
+    const { publicKey, privateKey } = generateVapidKeys();
+    const pub = Buffer.from(publicKey, "base64url");
+    assert.equal(pub.length, 65);
+    assert.equal(pub[0], 0x04, "uncompressed point");
+    assert.equal(Buffer.from(privateKey, "base64url").length, 32);
+    assert.doesNotMatch(publicKey + privateKey, /[+/=]/, "URL-safe base64 without padding");
+  }
+});
+
+// TODO(push): replace with tests of the real sender once it's built.
+test("until sending is built, devices are kept and nothing is sent", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "push-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const push = new PushService({ dir, subject: "mailto:test@example.com", log });
+  await push.init();
+  assert.equal(push.canSend, false);
+  const device = await push.save(sub(1), ["spot"]);
+  await push.notify({ title: "x", body: "y", tag: "parking", url: "/" }, ["spot"]); // doesn't throw
+  assert.ok(push.get(device.id), "not removed as if it had unsubscribed");
+
+  const app = Fastify();
+  await app.register(pushRoutes, { prefix: "/api/push", push });
+  t.after(() => app.close());
+  const res = await app.inject({ method: "POST", url: `/api/push/devices/${device.id}/test` });
+  assert.equal(res.statusCode, 501);
+  assert.match(res.json().error, /isn't built yet/);
 });

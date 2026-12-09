@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
+import { createECDH, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyBaseLogger } from "fastify";
-import * as webPush from "web-push";
 import type { NotificationEvent, PushDevice, PushMessage, PushSubscriptionData } from "@homeserver/shared";
 
 export const NOTIFICATION_EVENTS: readonly NotificationEvent[] = ["spot", "unknown", "offline"];
@@ -36,9 +35,14 @@ export function validateSubscription(sub: PushSubscriptionData): string | null {
 
 export const deviceId = (endpoint: string) => createHash("sha256").update(endpoint).digest("hex");
 
+interface StoredSubscription {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
 interface StoredDevice {
   id: string;
-  subscription: webPush.PushSubscription;
+  subscription: StoredSubscription;
   events: NotificationEvent[];
   createdAt: string;
 }
@@ -48,11 +52,36 @@ interface VapidKeys {
   privateKey: string;
 }
 
-export type Sender = (
-  subscription: webPush.PushSubscription,
-  payload: string,
-  options: webPush.RequestOptions,
-) => Promise<unknown>;
+/** How a message should be delivered; see RFC 8030 (Web Push) and RFC 8292 (VAPID). */
+export interface SendOptions {
+  vapidDetails: { subject: string; publicKey: string; privateKey: string };
+  /** Seconds the push service keeps an undelivered message. */
+  TTL: number;
+  urgency: "very-low" | "low" | "normal" | "high";
+  /** At most 32 URL-safe base64 characters; a newer message with the same topic replaces an undelivered one. */
+  topic?: string;
+  timeout: number;
+}
+
+/**
+ * Delivers one message to one browser's push service. Should reject with an error carrying the push
+ * service's `statusCode` when it refuses, so dropped subscriptions (404, 410) can be removed.
+ */
+export type Sender = (subscription: StoredSubscription, payload: string, options: SendOptions) => Promise<unknown>;
+
+/**
+ * TODO(push): actually send. This needs, per RFC 8291/8292:
+ *   1. a VAPID JWT (ES256, signed with `vapidDetails.privateKey`) for the endpoint's origin, sent as
+ *      `Authorization: vapid t=<jwt>, k=<publicKey>`;
+ *   2. the payload encrypted with aes128gcm for the subscription's p256dh and auth keys;
+ *   3. a POST to `subscription.endpoint` with TTL, Urgency and Topic headers, rejecting with the
+ *      response's statusCode on failure.
+ * Node's crypto has everything needed (ECDH P-256, HKDF, AES-GCM, ES256), so no library is required.
+ * The `web-push` package did this before; it was removed because it broke the build.
+ */
+const notImplemented: Sender = async () => {
+  throw new NotImplementedError("sending notifications isn't built yet");
+};
 
 export interface PushServiceOptions {
   /** Keys and subscriptions are kept here. */
@@ -60,7 +89,7 @@ export interface PushServiceOptions {
   /** Contact for push services, as mailto: or https:. Apple rejects some placeholders, so set a real one. */
   subject: string;
   log: FastifyBaseLogger;
-  /** For tests. */
+  /** Delivers messages. Defaults to a stub that isn't built yet (see notImplemented); tests pass their own. */
   sender?: Sender;
 }
 
@@ -83,7 +112,7 @@ export class PushService {
     this.file = path.join(opts.dir, "devices.json");
     this.keyFile = path.join(opts.dir, "vapid.json");
     this.log = opts.log;
-    this.sender = opts.sender ?? ((sub, payload, options) => webPush.sendNotification(sub, payload, options));
+    this.sender = opts.sender ?? notImplemented;
     const keys = this.loadKeys();
     this.vapid = { ...keys, subject: opts.subject };
     this.publicKey = keys.publicKey;
@@ -128,10 +157,20 @@ export class PushService {
     });
   }
 
+  /** False until sending is built (see notImplemented). */
+  get canSend(): boolean {
+    return this.sender !== notImplemented;
+  }
+
   /** Send to every device that wants any of `events`. Never throws; failures are logged. */
   async notify(message: PushMessage, events: readonly NotificationEvent[]): Promise<void> {
     const targets = this.devices.filter((d) => d.events.some((e) => events.includes(e)));
     if (targets.length === 0) return;
+    if (!this.canSend) {
+      // TODO(push): remove once sending is built.
+      this.log.info(`push: not sent, sending isn't built yet: "${message.title}"`);
+      return;
+    }
     this.log.info(`push: "${message.title}" to ${targets.length} device${targets.length === 1 ? "" : "s"}`);
     await Promise.all(targets.map((d) => this.deliver(d, message).catch(() => {})));
   }
@@ -156,7 +195,8 @@ export class PushService {
         timeout: 10_000,
       });
     } catch (err) {
-      const status = (err as webPush.WebPushError).statusCode;
+      if (err instanceof NotImplementedError) throw err;
+      const status = (err as { statusCode?: number }).statusCode;
       if (status === 404 || status === 410) {
         // The browser unsubscribed, or the app was removed: stop sending to it.
         this.log.info(`push: device ${device.id.slice(0, 8)} is no longer subscribed; removed it`);
@@ -206,7 +246,7 @@ export class PushService {
         throw new Error(`push: can't read ${this.keyFile} (${(err as Error).message}). Fix or delete it; deleting means turning notifications on again on each device.`);
       }
     }
-    this.newKeys = webPush.generateVAPIDKeys();
+    this.newKeys = generateVapidKeys();
     return this.newKeys;
   }
 
@@ -234,5 +274,22 @@ export class PushService {
 
 /** An error caused by the request, not the server. */
 export class PushError extends Error {}
+
+/** TODO(push): remove once sending is built. */
+export class NotImplementedError extends Error {}
+
+/**
+ * A VAPID key pair: a P-256 key, as URL-safe base64 of the uncompressed public point (65 bytes) and
+ * the private scalar (32 bytes). Browsers subscribe with the public key.
+ */
+export function generateVapidKeys(): VapidKeys {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  return {
+    publicKey: ecdh.getPublicKey().toString("base64url"),
+    // The scalar can have leading zero bytes, which getPrivateKey() drops.
+    privateKey: Buffer.from(ecdh.getPrivateKey("hex").padStart(64, "0"), "hex").toString("base64url"),
+  };
+}
 
 const publicDevice = (d: StoredDevice): PushDevice => ({ id: d.id, events: d.events, createdAt: d.createdAt });
