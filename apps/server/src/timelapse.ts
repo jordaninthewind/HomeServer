@@ -1,11 +1,11 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { TimelapseStatus } from "@homeserver/shared";
-import type { RemoteCamera } from "./camera.js";
+import type { Camera } from "@homeserver/camera";
 import { saveSnapshot } from "./snapshots.js";
 import type { SnapshotStorage } from "./storage.js";
 
 export interface TimelapseOptions {
-  camera: RemoteCamera;
+  camera: Camera;
   dir: string;
   intervalSeconds: number;
   storage: SnapshotStorage;

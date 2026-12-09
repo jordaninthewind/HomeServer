@@ -11,6 +11,8 @@ import { Gallery } from "./components/Gallery";
 import { TabBar, TabPanel, type TabSummary } from "./components/TabBar";
 import { TabActiveContext, TABS, useTab, type TabId } from "./tabs";
 
+const CAMERALESS_TABS: readonly TabId[] = ["photos", "settings"];
+
 const TAB_ICONS: Record<TabId, string> = {
   live: "M3 7h12v10H3z M15 10.5l6-3.5v10l-6-3.5z",
   parking: "M5 17v-5l2-5h10l2 5v5z M3 12h18 M7 17v2 M17 17v2 M8 14.5h.01 M16 14.5h.01",
@@ -20,16 +22,20 @@ const TAB_ICONS: Record<TabId, string> = {
 
 export function App() {
   const server = useHealth();
+  const health = server.kind === "ok" ? server.health : undefined;
+  // The server can run without a camera (CAMERA_ENABLED=false): then only photos and settings apply.
+  const cameraOff = health?.camera === null;
+  const tabs: readonly TabId[] = cameraOff ? CAMERALESS_TABS : TABS;
   const settings = useSettings();
-  const detector = useDetector();
+  const detector = useDetector(!cameraOff);
   const now = useNow(10_000);
-  const [tab, setTab] = useTab();
+  const [selectedTab, setTab] = useTab();
+  const tab = tabs.includes(selectedTab) ? selectedTab : "photos";
   const [autoStream, setAutoStream] = useLocalStorage("homeserver.autoStream", false);
   // Read once on mount: changing the setting affects the next page load, not the current view.
   const [streaming, setStreaming] = useState(autoStream);
   const [latestSnapshot, setLatestSnapshot] = useState<Snapshot | null>(null);
-  const health = server.kind === "ok" ? server.health : undefined;
-  const aspect = health ? health.camera.width / health.camera.height : 16 / 9;
+  const aspect = health?.camera ? health.camera.width / health.camera.height : 16 / 9;
 
   // Check for new photos about as often as the timelapse takes them (10s to 60s).
   const interval = settings.data?.settings.timelapseIntervalSeconds ?? 0;
@@ -46,14 +52,14 @@ export function App() {
           <StatusPill state={server} />
         </div>
       </header>
-      <TabBar active={tab} onChange={setTab} summaries={summaries} />
+      <TabBar tabs={tabs} active={tab} onChange={setTab} summaries={summaries} />
       <main>
-        {TABS.map((id) => (
+        {tabs.map((id) => (
           <TabActiveContext.Provider key={id} value={id === tab}>
             <TabPanel id={id} active={id === tab}>
               {id === "live" && (
                 <LiveView
-                  camera={health?.camera}
+                  camera={health?.camera ?? undefined}
                   streaming={streaming}
                   onStreamingChange={setStreaming}
                   onSnapshot={setLatestSnapshot}
@@ -62,7 +68,12 @@ export function App() {
               {id === "parking" && <ParkingPanel detector={detector} aspect={aspect} />}
               {id === "photos" && <Gallery refreshMs={galleryRefreshMs} />}
               {id === "settings" && (
-                <SettingsPanel settings={settings} autoStream={autoStream} onAutoStreamChange={setAutoStream} />
+                <SettingsPanel
+                  settings={settings}
+                  camera={!cameraOff}
+                  autoStream={autoStream}
+                  onAutoStreamChange={setAutoStream}
+                />
               )}
             </TabPanel>
           </TabActiveContext.Provider>
@@ -90,7 +101,7 @@ export function App() {
     };
     if (status?.kind === "match" && since !== null) parking.detail = formatDuration(now.getTime() - since);
 
-    const lastAt = [settings.data?.timelapse.lastCaptureAt, latestSnapshot?.takenAt]
+    const lastAt = [settings.data?.timelapse?.lastCaptureAt, latestSnapshot?.takenAt]
       .filter((t): t is string => !!t)
       .sort()
       .at(-1);
@@ -106,8 +117,8 @@ export function App() {
     const settingsTab: TabSummary = {
       label: "Settings",
       icon: TAB_ICONS.settings,
-      value: !settings.data ? "…" : interval > 0 ? `Every ${formatIntervalShort(interval)}` : "Timelapse off",
-      tone: interval > 0 ? "muted" : "warn",
+      value: !settings.data ? "…" : cameraOff ? "No camera" : interval > 0 ? `Every ${formatIntervalShort(interval)}` : "Timelapse off",
+      tone: interval > 0 || cameraOff ? "muted" : "warn",
     };
 
     return { live, parking, photos, settings: settingsTab };

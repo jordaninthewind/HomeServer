@@ -3,11 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { Camera, explain } from "../src/camera.js";
 import { captureCommand, findUsbCamera } from "../src/capture.js";
-
-const noop = () => {};
-const log = { debug: noop, info: noop, warn: noop, error: noop };
+import { explain, LocalCamera } from "../src/local.js";
+import { log } from "./helpers.js";
 const settings = { width: 1280, height: 720, fps: 30 };
 
 test("a USB camera's MJPEG is passed through, with the Huffman tables added", () => {
@@ -47,8 +45,8 @@ test("finds the first USB camera by its stable name", (t) => {
 
 test("with no USB camera, it says so and keeps looking", async (t) => {
   let looks = 0;
-  const camera = new Camera({
-    ...settings, source: "usb", device: null, format: "mjpeg", mock: false, log,
+  const camera = new LocalCamera({
+    ...settings, source: "usb", device: null, format: "mjpeg", log,
     command: "/nonexistent", findDevice: () => (looks++, null),
   });
   t.after(() => camera.stop());
@@ -61,6 +59,7 @@ test("with no USB camera, it says so and keeps looking", async (t) => {
 
 test("common failures get a hint", () => {
   assert.match(explain("failed: spawn ffmpeg ENOENT", "mjpeg", "/dev/video0"), /apt install ffmpeg/);
+  assert.match(explain("failed: spawn rpicam-vid ENOENT", "mjpeg", ""), /apt install rpicam-apps/);
   assert.match(explain("/dev/video0: Permission denied", "mjpeg", "/dev/video0"), /"video" group/);
   assert.match(explain("/dev/video0: Device or resource busy", "mjpeg", "/dev/video0"), /another program/);
   assert.match(explain("[video4linux2,v4l2 @ 0x1] Cannot find a proper format for codec 'mjpeg'", "mjpeg", "/dev/video0"), /CAMERA_FORMAT=raw/);

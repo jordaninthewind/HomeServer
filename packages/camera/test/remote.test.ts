@@ -3,7 +3,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { writeMjpegStream } from "@homeserver/mjpeg";
-import { RemoteCamera } from "../src/camera.js";
+import { RemoteCamera } from "../src/remote.js";
 import { log, until } from "./helpers.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 1, 2, 0xff, 0xd9]);

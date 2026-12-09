@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import type { RemoteCamera } from "../src/camera.js";
+import type { Camera } from "@homeserver/camera";
 import { SnapshotStorage, type StorageOptions } from "../src/storage.js";
 import { Timelapse } from "../src/timelapse.js";
 import { log, until } from "./helpers.js";
@@ -79,7 +79,7 @@ for (const full of [false, true]) {
   test(`the timelapse ${full ? "skips photos on a full disk" : "saves photos"}`, async (t) => {
     const { dir, storage, files } = setup(t, 0, { minFreeBytes: full ? Number.MAX_SAFE_INTEGER : 0 });
     const frame = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-    const camera = { snapshot: async () => frame } as unknown as RemoteCamera;
+    const camera = { snapshot: async () => frame } as unknown as Camera;
     const timelapse = new Timelapse({ camera, dir, intervalSeconds: 0.05, storage, log });
     t.after(() => timelapse.stop());
     timelapse.start();

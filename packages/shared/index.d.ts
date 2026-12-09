@@ -1,8 +1,16 @@
 // API shapes shared by the server and the web UI. Types only: nothing here runs.
 
+/** The kind of camera taking the pictures. */
+export type CaptureSource = "usb" | "rpicam" | "mock";
+
 export interface CameraStatus {
+  /** Null when a remote capture service doesn't say (an older version, or not reached yet). */
+  source: CaptureSource | null;
+  /** True when the camera is on another machine, reached through its capture service (apps/infra). */
+  remote: boolean;
   /** True when a frame has arrived in the last few seconds. */
   live: boolean;
+  /** True for the test image (source "mock"). */
   mock: boolean;
   width: number;
   height: number;
@@ -16,7 +24,8 @@ export interface HealthResponse {
   status: "ok";
   timestamp: string;
   uptimeSeconds: number;
-  camera: CameraStatus;
+  /** Null when the server's camera features are turned off (CAMERA_ENABLED=false). */
+  camera: CameraStatus | null;
 }
 
 export type SnapshotKind = "timelapse" | "manual" | "motion";
@@ -76,7 +85,8 @@ export interface StorageStatus {
 
 export interface SettingsResponse {
   settings: Settings;
-  timelapse: TimelapseStatus;
+  /** Null when the camera is turned off: there is no timelapse without one. */
+  timelapse: TimelapseStatus | null;
   limits: {
     minIntervalSeconds: number;
     maxIntervalSeconds: number;

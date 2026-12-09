@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
-import { TABS, type TabId } from "../tabs";
+import type { TabId } from "../tabs";
 import { Icon } from "./LiveView";
 
 export interface TabSummary {
@@ -15,22 +15,24 @@ export interface TabSummary {
 }
 
 interface Props {
+  /** The tabs to show, in order. */
+  tabs: readonly TabId[];
   active: TabId;
   onChange: (tab: TabId) => void;
   summaries: Record<TabId, TabSummary>;
 }
 
-export function TabBar({ active, onChange, summaries }: Props) {
+export function TabBar({ tabs, active, onChange, summaries }: Props) {
   const refs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
   // Arrow keys move between tabs, as in a native tab list.
   const onKeyDown = (e: KeyboardEvent) => {
-    const i = TABS.indexOf(active);
+    const i = tabs.indexOf(active);
     const next =
-      e.key === "ArrowRight" ? TABS[(i + 1) % TABS.length]
-      : e.key === "ArrowLeft" ? TABS[(i - 1 + TABS.length) % TABS.length]
-      : e.key === "Home" ? TABS[0]
-      : e.key === "End" ? TABS[TABS.length - 1]
+      e.key === "ArrowRight" ? tabs[(i + 1) % tabs.length]
+      : e.key === "ArrowLeft" ? tabs[(i - 1 + tabs.length) % tabs.length]
+      : e.key === "Home" ? tabs[0]
+      : e.key === "End" ? tabs[tabs.length - 1]
       : null;
     if (!next) return;
     e.preventDefault();
@@ -41,7 +43,7 @@ export function TabBar({ active, onChange, summaries }: Props) {
   return (
     <nav className="tabs" aria-label="Sections">
       <div className="tabs__list" role="tablist" onKeyDown={onKeyDown}>
-        {TABS.map((id) => {
+        {tabs.map((id) => {
           const s = summaries[id];
           const selected = id === active;
           return (

@@ -6,33 +6,37 @@ import { TimelapsePanel } from "./TimelapsePanel";
 
 interface Props {
   settings: SettingsState;
+  /** False when the server has no camera: the timelapse, notifications and live view settings don't apply. */
+  camera: boolean;
   autoStream: boolean;
   onAutoStreamChange: (value: boolean) => void;
 }
 
-export function SettingsPanel({ settings, autoStream, onAutoStreamChange }: Props) {
+export function SettingsPanel({ settings, camera, autoStream, onAutoStreamChange }: Props) {
   return (
     <section className="card settings">
       <h2 className="settings__title">Settings</h2>
-      <TimelapsePanel settings={settings} />
-      <NotificationsPanel />
+      {camera && <TimelapsePanel settings={settings} />}
+      {camera && <NotificationsPanel />}
       {settings.data && <StoragePanel storage={settings.data.storage} />}
-      <div className="panel">
-        <div className="panel__text">
-          <h3>Live view</h3>
-          <p className="panel__status">Saved in this browser only</p>
+      {camera && (
+        <div className="panel">
+          <div className="panel__text">
+            <h3>Live view</h3>
+            <p className="panel__status">Saved in this browser only</p>
+          </div>
+          <label className="field switch">
+            <span className="field__label">Start streaming when the page loads</span>
+            <input
+              type="checkbox"
+              className="switch__input"
+              checked={autoStream}
+              onChange={(e) => onAutoStreamChange(e.target.checked)}
+            />
+            <span className="switch__track" aria-hidden />
+          </label>
         </div>
-        <label className="field switch">
-          <span className="field__label">Start streaming when the page loads</span>
-          <input
-            type="checkbox"
-            className="switch__input"
-            checked={autoStream}
-            onChange={(e) => onAutoStreamChange(e.target.checked)}
-          />
-          <span className="switch__track" aria-hidden />
-        </label>
-      </div>
+      )}
     </section>
   );
 }

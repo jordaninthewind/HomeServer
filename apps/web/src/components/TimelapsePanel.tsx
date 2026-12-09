@@ -76,6 +76,7 @@ export function TimelapsePanel({ settings }: { settings: SettingsState }) {
   let status: string;
   if (!data) status = loadError ? `Couldn't load settings: ${loadError}` : "Loading…";
   else if (interval === 0) status = "Paused";
+  else if (!data.timelapse) status = "No camera";
   else {
     const period = data.timelapse.intervalSeconds * 1000;
     let next = data.timelapse.nextCaptureAt ? Date.parse(data.timelapse.nextCaptureAt) : NaN;

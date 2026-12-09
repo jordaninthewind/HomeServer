@@ -14,7 +14,7 @@ import type {
   Region,
   ReferenceScore,
 } from "@homeserver/shared";
-import type { RemoteCamera } from "./camera.js";
+import type { Camera } from "@homeserver/camera";
 
 // Don't keep decoded frames around between checks; the Pi has better uses for the memory.
 sharp.cache(false);
@@ -151,7 +151,7 @@ const REF_ID_RE = /^[0-9a-f]{12}$/;
 export const isReferenceId = (id: string) => REF_ID_RE.test(id);
 
 export interface DetectorOptions {
-  camera: RemoteCamera;
+  camera: Camera;
   dir: string;
   log: FastifyBaseLogger;
   /** How often to look at the region. */
@@ -173,7 +173,7 @@ export type DetectorEvents = {
  * Emits "change" for each new entry in the history.
  */
 export class SpotDetector extends EventEmitter<DetectorEvents> {
-  private readonly camera: RemoteCamera;
+  private readonly camera: Camera;
   private readonly dir: string;
   private readonly file: string;
   private readonly historyFile: string;
